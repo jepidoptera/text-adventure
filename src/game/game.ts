@@ -1,13 +1,14 @@
-import { WebSocket } from 'ws';
+import type { WebSocket } from 'ws';
 import { Landmark, Location } from './location.js';
 import { Item, ItemParams, Container } from './item.js'
 import { Character, Buff } from './character.js'
 import { randomChoice, parseColoredText, generateSessionID } from './utils.js'
 import { colorDict } from './colors.js';
+import { CombatManager } from './combat.js';
 
 abstract class GameState {
     private outputCache: any[] = [];
-    private wss: WebSocket;
+    private wss?: WebSocket;
     flags: { [key: string]: any } = {};
     private _locations: Map<string | number, Location> = new Map();
     private batchCommands: { [key: string]: string | number | undefined }[] = [];
@@ -18,11 +19,12 @@ abstract class GameState {
     locationTemplates: { [key: string]: (game: GameState, args: any) => Location } = {};
     buffTemplates: { [key: string]: ({ character, power, duration }: { character: Character, power: number, duration: number }) => Buff } = {};
     landmarkTemplates: { [key: string]: (game: GameState, args: any) => Landmark } = {};
-    abstract readonly characterTemplates: Record<string, (game: GameState) => Character>;
+    abstract readonly characterTemplates: Record<string, (game: GameState, savedName?: string) => Character>;
     player!: Character;
     playerData: any = {};
     private currentSessionID: string | null = null;
     saveName: string = '';
+    combatManager: CombatManager;
 
     constructor(
         wss: WebSocket,
@@ -35,6 +37,7 @@ abstract class GameState {
             this.saveName = saveName;
             return await load(saveName);
         }
+        this.combatManager = new CombatManager(this);
         // (global as any).print = this.quote.bind(this);
         // (global as any).input = this.query.bind(this);
         // (global as any).getKey = this.getKey.bind(this);
@@ -46,14 +49,19 @@ abstract class GameState {
     }
 
     send(output: Object) {
-        this.wss.send(JSON.stringify(output));
+        // Replay only flushed output. Queued text is still in batchCommands.
+        if (Array.isArray(output)) {
+            for (const command of output) this.cacheCommand(command);
+        }
+        if (this.wss && (this.wss.readyState === undefined || this.wss.readyState === this.wss.OPEN)) {
+            this.wss.send(JSON.stringify(output));
+        }
     }
 
     print(text?: string, extend?: any) {
         const textLines = parseColoredText(text || '');
         if (textLines.length == 0) {
             this.batchCommands.push({ command: 'print', text: text, extend });
-            this.cacheCommand({ command: 'print', text, extend })
         } else {
             for (let i = 0; i < textLines.length; i++) {
                 const [color, text] = textLines[i];
@@ -61,28 +69,23 @@ abstract class GameState {
                 if (fg || bg) {
                     let command = { command: 'color', fg: colorDict[fg as keyof typeof colorDict], bg: colorDict[bg as keyof typeof colorDict] }
                     this.batchCommands.push(command);
-                    this.cacheCommand(command);
                 }
                 let command = { command: 'print', text: text, extend: i == textLines.length - 1 ? extend : 1 }
                 this.batchCommands.push(command);
-                this.cacheCommand(command)
             }
         }
     }
 
     clear() {
         this.batchCommands.push({ command: 'clear' });
-        this.cacheCommand({ command: 'clear' })
     }
 
     locate(x: number, y?: number) {
         this.batchCommands.push({ command: 'locate', x, y });
-        this.cacheCommand({ command: 'locate', x, y })
     }
 
     color(fg: string, bg?: string) {
         this.batchCommands.push({ command: 'color', fg, bg });
-        this.cacheCommand({ command: 'color', fg, bg })
     }
 
     optionBox({
@@ -102,10 +105,10 @@ abstract class GameState {
         this.batchCommands = [];
         const command = { command: 'optionBox', title, options, colors, default_option, sessionID: this.currentSessionID }
         this.send([command]);
-        this.cacheCommand(command)
         return new Promise<number>((resolve) => {
             this.on_input = (response: string) => {
                 console.log(response);
+                this.endPrompt();
                 resolve(parseInt(response));
             };
         });
@@ -116,11 +119,10 @@ abstract class GameState {
         this.batchCommands = [];
         this.currentSessionID = generateSessionID();
         this.send([{ command: 'input', prompt, sessionID: this.currentSessionID }]);
-        this.cacheCommand({ command: 'print', text: prompt, extend: true })
-        this.cacheCommand({ command: 'input', prompt: '', sessionID: this.currentSessionID })
         return new Promise<string>((resolve) => {
             this.on_input = (input: string) => {
-                this.cacheCommand({ command: 'print', text: input, extend: false })
+                this.endPrompt();
+                this.cacheCommand({ command: 'print', text: prompt + input, extend: false });
                 resolve(input);
             }
         });
@@ -135,13 +137,12 @@ abstract class GameState {
         this.currentSessionID = generateSessionID();
         const command = { command: 'getKey', options, sessionID: this.currentSessionID }
         this.send([command]);
-        this.cacheCommand(command)
         console.log('waiting for key');
         return new Promise<string>((resolve) => {
             this.on_input = (input: string) => {
                 console.log('got key', input);
                 if (!options || options.includes(input.toLowerCase())) {
-                    console.log('input accepted');
+                    this.endPrompt();
                     resolve(input);
                 }
                 else {
@@ -157,32 +158,42 @@ abstract class GameState {
         return new Promise(resolve => setTimeout(resolve, seconds * 1000));
     }
 
-    cacheCommand(command: any) {
-        if (['getKey', 'input', 'optionBox'].includes(command.command)) {
-            this.outputCache = this.outputCache.filter(c => c.command !== 'getKey' && c.command !== 'input' && c.command !== 'optionBox');
+    private prompt?: any;
+    private replayColors = { fg: '', bg: '' };
+
+    private endPrompt() {
+        this.on_input = null;
+        this.prompt = undefined;
+    }
+
+    private cacheCommand(command: any) {
+        if (command.sessionID) {
+            this.prompt = command;
+            return;
         }
         this.outputCache.push(command);
-        // this.outputCache = this.outputCache.slice(-100);
+        // Keep a bounded terminal history, preserving colors across the cut.
+        if (this.outputCache.length > 512) {
+            for (const old of this.outputCache.splice(0, 128)) {
+                if (old.command === 'color') {
+                    this.replayColors.fg = old.fg || this.replayColors.fg;
+                    this.replayColors.bg = old.bg || this.replayColors.bg;
+                }
+            }
+        }
     }
 
     getCachedOutput() {
-        let startColors = { fg: '', bg: '' };
-        const lookBack = -150;
-        for (let command of this.outputCache.slice(0, lookBack).reverse()) {
-            if (command.command === 'color') {
-                startColors.fg = command.fg || startColors.fg;
-                startColors.bg = command.bg || startColors.bg;
-            }
-            if (startColors.fg && startColors.bg) {
-                break;
-            }
-        }
-        console.log(`cached colors are: ${startColors.fg}, ${startColors.bg}`);
         return [
-            { command: 'color', fg: startColors.fg, bg: startColors.bg },
+            { command: 'color', ...this.replayColors },
             { command: 'clear' },
-            ...this.outputCache.slice(lookBack)
+            ...this.outputCache,
+            ...(this.prompt ? [this.prompt] : [])
         ];
+    }
+
+    disconnect(socket: WebSocket) {
+        if (this.wss === socket) this.wss = undefined;
     }
 
     reconnect(wss: WebSocket) {
@@ -324,6 +335,7 @@ abstract class GameState {
     ) {
         console.log('loading scenario');
         this.locations.clear();
+        this.combatManager = new CombatManager(this);
         for (let [key, location] of Object.entries(scenario.locations)) {
             this._locations.set(key.toString(), new Location({
                 game: this,
@@ -440,7 +452,7 @@ abstract class GameState {
             timeCounter?: number,
             persist?: boolean,
             buffs?: { name: string, power: number, duration: number }[],
-            items?: { name?: string, key?: string, quantity: number }[],
+            items?: { name?: string, key?: string, quantity: number | 'unlimited' | null }[],
             flags?: { [key: string]: any },
             alignment?: string,
             hostile?: boolean
@@ -451,7 +463,9 @@ abstract class GameState {
             console.log('invalid character name', key);
             return;
         }
-        const newCharacter = this.characterTemplates[key as keyof typeof this.characterTemplates](this);
+        // Character.save omits the name when it matches the template key.
+        const savedName = name ?? (unique_id ? key.toString() : undefined);
+        const newCharacter = this.characterTemplates[key as keyof typeof this.characterTemplates](this, savedName);
         const passedAttributes: { [key: string]: any } = {};
         if (respawnLocation) { passedAttributes['respawnLocation'] = respawnLocation }
         if (respawnCountdown) { passedAttributes['respawnCountdown'] = respawnCountdown }
@@ -480,9 +494,16 @@ abstract class GameState {
         newLocation?.addCharacter(newCharacter);
         newCharacter.location = newLocation;
         if (items) {
+            // Legacy JSON saves contain null, or 1 after a second save/load.
+            // Restore only goods this character actually stocks without limit.
+            const unlimited = newCharacter.items.filter(item => item.quantity === Infinity);
             newCharacter.clearInventory();
             for (let item of items) {
-                this.addItem({ name: item.key || item.name || '', quantity: item.quantity, container: newCharacter.inventory });
+                const name = item.key || item.name || '';
+                const legacy = (item.quantity === null || item.quantity === 1) &&
+                    unlimited.some(stock => stock.key === name || stock.name === name);
+                const quantity = legacy || item.quantity === 'unlimited' ? Infinity : item.quantity ?? 1;
+                this.addItem({ name, quantity, container: newCharacter.inventory });
             }
         }
         if (buffs) {

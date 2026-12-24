@@ -16,10 +16,17 @@ const equipmentSlots = ['right hand', 'left hand', 'bow', 'armor', 'ring'] as co
 type StatKey = BaseStats | `${DamageTypes}_damage` | `${DamageTypes}_defense`;
 
 class Player extends A2dCharacter {
+    quitRequested = false;
     actions: Map<string, (...args: any[]) => Promise<void>> = new Map();
     class_name: string = '';
     alignment: string = 'neutral';
     healed: boolean = false;
+    private recoveryTimer?: ReturnType<typeof setTimeout>;
+    private restRemaining = 0;
+
+    get resting() {
+        return this.restRemaining > 0;
+    }
     isPlayer: boolean = true;
     cheatMode: boolean = false;
     pronouns = { subject: 'you', object: 'you', possessive: 'your' };
@@ -176,7 +183,9 @@ class Player extends A2dCharacter {
 
         this.addAction('save', 0, this.saveGame);
         this.addAction('load', 0, this.loadGame);
-        this.addAction(['', 'wait'], 10, async () => { if (this.flags.path?.length ?? 0 > 0) this.go('') });
+        this.addAction(['', 'wait'], 10, async () => {
+            if (this.flags.path?.length) await this.go('');
+        });
         this.addAction(['n', 'north'], 10, async () => { await this.go('north') });
         this.addAction(['s', 'south'], 10, async () => { await this.go('south') });
         this.addAction(['e', 'east'], 10, async () => { await this.go('east') });
@@ -217,22 +226,31 @@ class Player extends A2dCharacter {
         this.addAction('stats', 0, this.checkStats);
         this.addAction('equipment', 0, this.checkEquipment);
         this.addAction('heal', 10, this.heal);
+        this.addAction('rest', 0, this.rest);
         this.addAction(['talk', 'talk to'], 10, this.talkTo);
-        this.addAction(['attack'], 0, async (name: string) => { await this.right_attack(name || this.attackTarget?.unique_id || 'nobody') });
-        // this.addAction(['attack'], 10, this.target);
+        this.addAction('attack', 10, async (name: string) => {
+            await this.right_attack(name || this.attackTarget || null);
+        });
         // this.addAction(['repel'], 5, async (name: string) => {
         //     await this.target(name);
         //     if (this.attackTarget) await this.right_attack(this.attackTarget.unique_id);
         // });
         this.addAction(['\\', 'left attack'], 10, async (name: string) => { await this.left_attack(name) });
         // this.addAction(['/', 'right attack'], 0, async (name: string) => { await this.right_attack(name); })
-        this.addAction('shoot', 0, async (name: string) => { await this.fight(this.location?.character(name) || null); await this.bow_attack(name) });
+        this.addAction('shoot', 15, async (name: string) => { await this.fight(this.location?.character(name) || null); await this.bow_attack(name) });
         this.addAction('cast', 0, async (subject: string) => {
             let [spell, target] = splitFirst(subject);
             if (target) {
                 if (target.startsWith('at ')) target = target.slice(3);
                 console.log(`targeting ${target} with ${spell}`)
-                this.fight(this.location?.character(target) || this.attackTarget)
+                // Use combat manager for better target selection
+                const selectedTarget = this.game.combatManager.selectTarget(this, target);
+                if (selectedTarget && !selectedTarget.pacifist) {
+                    await this.fight(selectedTarget);
+                } else {
+                    this.print(`Cannot find target: ${target}`);
+                    return;
+                }
             }
             if (!this.abilities[spell]) {
                 this.print("You don't know that spell.")
@@ -242,10 +260,10 @@ class Player extends A2dCharacter {
         })
         this.addAction('newbie', 10, async () => { await this.spell('newbie') });
         this.addAction('bolt', 10, async () => { await this.spell('bolt') });
-        this.addAction('fire', 5, async () => { this.action({ command: 'incendio porticallus' }) });
+        this.addAction('fire', 5, async () => { this.action({ command: 'incendio porticallus' }); this.pauseTimer('attack', 10) });
         this.addAction('incendio porticallus', 5, async () => { await this.spell('fire') });
         this.addAction('blades', 15, async () => { await this.spell('blades') });
-        this.addAction('powermaxout', 10, async () => { this.action({ command: 'alacio brixid' }) });
+        this.addAction('powermaxout', 10, async () => { this.action({ command: 'alacio brixid' }); this.pauseTimer('attack', 30); });
         this.addAction('alacio brixid', 10, async () => {
             this.print("<red>You gather your energy, feeling the magic strobe in your fingertips...");
             await this.pause(1);
@@ -259,23 +277,27 @@ class Player extends A2dCharacter {
         this.addAction('cheat', 0, this.cheat);
         this.addAction('buffs', 0, this.checkBuffs);
         this.addAction('goto', 0, this.goto);
-        this.addAction(['exit', 'quit'], 0, async () => { this.hp = -1 });
         this.addAction('help', 0, this.help);
 
         console.log('loaded player actions.');
         console.log(this.actionTiming);
 
+        // Player recovery runs on a real-time cooldown in getinput().
+        this.offTimer('recover');
         // start with full health
         this.recoverStats({ hp: 100, sp: 100, mp: 100 });
         this.autoheal();
         this.off('attack');
         this.on('attack', async (attacker) => {
+            const interrupted = this.resting;
+            this.interruptRest();
             console.log(`player attacked by ${attacker.name}`)
-            if (!this.enemies.includes(attacker.unique_id)) {
+            // A remembered enemy may be starting a new encounter after a retreat.
+            if (!this.hasAttackTarget || !this.hasEnemy(attacker)) {
                 this.print(`<red>${attacker.name}<black> takes the initiative to attack you!`);
-                if (!this.fighting) {
-                    this.time = -5;
-                    this.fight(attacker);
+                if (!this.hasAttackTarget) {
+                    this.time = interrupted ? 0 : -15;
+                    await this.fight(attacker);
                     this.pets.forEach(pet => {
                         pet.action({ command: `attack ${attacker.unique_id}`, time: 10 });
                         pet.time = -4;
@@ -303,12 +325,24 @@ class Player extends A2dCharacter {
     }
 
     async goto(locationName: string) {
+        this.flags.path = [];
+        if (this.fighting || this.hasAttackTarget) {
+            this.print("You can't plan a route during combat.");
+            return this;
+        }
         const location = this.game.find_location(locationName);
-        if (!location) { return this }
-        if (location && this.location) {
-            console.log('looking for a path to location', location.key)
+        if (!location || !this.location) {
+            this.print("I don't know that destination.");
+        } else if (location === this.location) {
+            this.print("You're already there.");
+        } else {
             this.flags.path = this.findPath(location);
-            this.print(this.flags.path.join(', '))
+            if (this.flags.path.length) {
+                this.print(this.flags.path.join(', '));
+                this.print("Press Enter or type go for each step.");
+            } else {
+                this.print("No route found.");
+            }
         }
         return this;
     }
@@ -318,33 +352,92 @@ class Player extends A2dCharacter {
         await this.getinput();
     }
 
+    async rest() {
+        if (this.fighting || this.hasAttackTarget || this.game.combatManager.isInCombat(this)) {
+            this.print("You can't rest during combat.");
+            return;
+        }
+        this.restRemaining = 10;
+        this.print("You settle down to rest for 10 turns.");
+    }
+
+    override interruptRest() {
+        // An incoming attack interrupts travel even if the blow misses.
+        if (this.flags.path?.length) {
+            this.flags.path = [];
+        }
+        if (!this.resting) return;
+        this.restRemaining = 0;
+        this.print("Your rest is interrupted!");
+    }
+
+    override async hurt(damage: Partial<Record<DamageTypes, number>>, cause: any) {
+        if (cause instanceof Character) this.interruptRest();
+        await super.hurt(damage, cause);
+    }
+
     async turn() {
+        // One visit per world round, even when the player's speed changes.
+        if (this.resting) {
+            if (--this.restRemaining > 0) return;
+            this.autoheal();
+            if (this.dead) return;
+            this.print("You finish resting.");
+            await this.checkHP();
+            if (this.hungerPenalty < 1) this.showHungerWarning();
+        }
         console.log(`player turn ${this.time}, ${this.actionQueue[0]?.command}`)
         while (this.actionQueue.length > 0 && this.time >= 0) {
             const next_action = this.actionQueue.shift();
             if (next_action) await this.execute(next_action);
+            if (this.game.player !== this || this.resting) return;
         }
         while (this.time >= 0) {
             await this.getinput();
+            if (this.quitRequested) return;
+            const checkingBuffs = this.actionQueue[0]?.command === 'buffs';
             while (this.actionQueue.length > 0 && this.time >= 0) {
                 const next_action = this.actionQueue.shift();
                 console.log(`player input: ${next_action?.command}`)
                 if (next_action) await this.execute(next_action);
+                if (this.game.player !== this || this.resting) return;
             }
             if (this.flags.assistant)
                 assistant(this);
+            this.showHungerWarning();
             if (!this.fighting) {
                 // ready bow when not fighting
                 this.clearEnemies();
-                this.fight(null); ///       bn,m,m,m,,..// (Aurora Lilith Allen, 3/4/2025)
+                await this.fight(null);
                 this.useWeapon('bow');
                 this.offTimer('right attack');
             }
+            if (checkingBuffs) continue;
             for (let buff of Object.values(this.buffs)) {
                 const displayBuff = buff.display();
                 if (displayBuff) this.print(displayBuff);
             }
         }
+    }
+
+    private commandsSinceHungerWarning = 0;
+
+    showHungerWarning(starvationDamage = false) {
+        const penalty = this.hungerPenalty;
+        if (!penalty) {
+            this.commandsSinceHungerWarning = 0;
+            return;
+        }
+        const [interval, message]: [number, string] = penalty >= 1 ? [2, 'You are starving!']
+            : penalty >= 0.75 ? [3, 'You feel faint from hunger.']
+            : penalty >= 0.5 ? [5, 'Your stomach aches with hunger.']
+            : penalty >= 0.25 ? [8, 'You are hungry.']
+            : [12, 'Your stomach grumbles.'];
+        if (!starvationDamage && ++this.commandsSinceHungerWarning < interval) return;
+        this.commandsSinceHungerWarning = 0;
+        this.color(magenta, darkwhite);
+        this.print(message);
+        this.color(black, darkwhite);
     }
 
     async getinput() {
@@ -370,14 +463,18 @@ class Player extends A2dCharacter {
             this.print(this.name, 1)
             this.color(black)
             command = await this.input('>')
-            if (!this.healed) {
-                this.autoheal();
-                this.color(brightblue)
-                this.print("<A@+-/~2~\-+@D>")
-            }
+        }
+        command = command.toLowerCase().trim();
+        if (command === 'quit') {
+            this.quitRequested = true;
+            return;
+        }
+        if (!this.fighting && !this.healed && command !== 'rest') {
+            this.autoheal();
+            this.color(brightblue)
+            this.print("<A@+-/~2~-+@D>")
         }
         this.color(black, darkwhite)
-        command = command.toLowerCase().trim();
         this.lastCommand.unshift(command);
         console.log(`player command log: ${this.lastCommand.slice(0, 5)}`)
         this.action({ command: command });
@@ -406,6 +503,10 @@ class Player extends A2dCharacter {
         // }
         console.log(`player executes action ${command}`)
         this.time -= time;
+        // A manual swing replaces the next automatic one. Timer reactions cost zero.
+        if (time > 0 && (command === 'attack' || command.startsWith('attack '))) {
+            this.pauseTimer('attack', time);
+        }
         let verb = Array.from(this.location?.actions.keys() || []).filter(
             key => command == key || command.startsWith(`${key} `)
         ).sort((a, b) => b.length - a.length)[0] ?? command;
@@ -489,20 +590,14 @@ class Player extends A2dCharacter {
         const diff = - prevstats.hp + this.hp - prevstats.sp + this.sp - prevstats.mp + this.mp + this.strength;
         console.log(`healed ${diff} points`)
         this.hunger = Math.max(this.hunger + diff / 10, -this.max_sp / 4)
-        this.color(magenta)
+        this.sp = Math.min(this.sp, this.max_sp);
         if (this.hungerPenalty >= 1) {
             this.hurt({ sickness: this.hunger - this.base_stats.max_sp }, 'hunger')
-            this.print('You are starving!')
-        } else if (this.hungerPenalty && this.flags.hungry) {
-            this.print('You are hungry.')
-        } else if (this.hungerPenalty * this.max_sp > 1 && !this.flags.hungry) {
-            this.print('Your stomach begins to grumble.')
-            this.flags.hungry = true;
-        } else {
-            this.flags.hungry = false;
+            this.showHungerWarning(true);
         }
         this.healed = true;
-        setTimeout(() => {
+        clearTimeout(this.recoveryTimer);
+        this.recoveryTimer = setTimeout(() => {
             this.healed = false;
             console.log('time to heal again!')
         }, 25000);
@@ -529,7 +624,12 @@ class Player extends A2dCharacter {
     // }
 
     async fight(target: Character | null) {
-        for (let pet of this.pets) { await pet.fight(target); };
+        if (target) this.flags.path = [];
+        for (let pet of this.pets) {
+            console.log(`pet ${pet.name} fights ${target?.name}`)
+            pet.pacifist = false;
+            await pet.fight(target);
+        };
         await super.fight(target);
         // this.offTimer('attack');
         // if (target) {
@@ -597,7 +697,7 @@ class Player extends A2dCharacter {
             this.useWeapon('bow');
             let hitted = 0;
             for (let a = 0; a < 50; a++) {
-                if (highRandom() * this.archery <= enemy.evasion) {
+                if (highRandom() * (this.archery + 5) <= enemy.evasion + 5) {
                     break;
                 }
                 hitted += 1
@@ -721,19 +821,36 @@ class Player extends A2dCharacter {
     }
 
     async go(direction: string) {
+        const path = this.flags.path;
+        if (!direction && path?.length) {
+            if (this.fighting || this.hasAttackTarget) {
+                this.flags.path = [];
+                return;
+            }
+            direction = path[0];
+        }
+        const following = path?.[0] === direction;
+        if (!following) this.flags.path = [];
         console.log('go!', direction)
         this.color(black)
         if (!this.location?.adjacent.has(direction)) {
+            this.flags.path = [];
             this.print('You can\'t go that way.')
             return;
         } else if (!await this.can_go(direction)) {
+            if (following) {
+                this.flags.path = [];
+                this.print("Your route is blocked.");
+            }
             return;
         } else if (this.sp <= 0) {
             this.print("You are too weak!");
         } else {
+            if (following && this.flags.path !== path) return;
             const prevLocation = this.location?.key;
             await super.go(direction)
             if (this.location?.key != prevLocation) {
+                if (following && this.flags.path === path) path.shift();
                 this.recoverStats({ sp: -0.5 });
             }
         }
@@ -757,31 +874,34 @@ class Player extends A2dCharacter {
     }
 
     get inventoryWeight() {
-        return Math.round(this.items.reduce((acc, item) => acc + item.size * item.quantity, 0) * 10) / 10
+        // Keep the smallest item weights (0.005) visible and exact at the limit.
+        return this.items.reduce((sum, item) => sum + Math.round(item.size * 1000) * item.quantity, 0) / 1000
     }
 
     async checkBuffs() {
         this.color(black)
+        // Match the rounded cap shown by hp, including equipment and the 1 SP floor.
+        const lostSP = Math.ceil(super.max_sp) - Math.ceil(this.max_sp)
+        if (lostSP > 0) this.print(`Hunger: -${lostSP} max SP`)
         for (let buff of Object.values(this.buffs)) {
-            const buffKeys = Array.from(new Set(Object.keys(buff.times).concat(Object.keys(buff.plus))))
-            this.print(
-                `${buff.name}: ${buffKeys.reduce(
-                    (prev, curr) => (
-                        prev + `\n  ${curr}: ${curr !== 'defense' && curr !== 'damage' ? (
-                            `${buff.plus[curr as BaseStats] ? `x ${buff.plus[curr as BaseStats]}` : ''
-                            } ${buff.times[curr as BaseStats] ? `x ${buff.times[curr as BaseStats]}` : ''
-                            }`
-                        ) : (`${curr}: ${Object.keys(buff.times[curr as 'defense' | 'damage'] || {}).reduce((prev, curr) => (
-                            prev + `\n    ${curr}: ${buff.plus[curr as BaseStats] ? `x ${buff.plus[curr as BaseStats]}` : ''
-                            } ${buff.times[curr as BaseStats] ? `x ${buff.times[curr as BaseStats]}` : ''
-                            }`
-                        ), '' as string)
-                            }`)
-                        }`
-                    )
-                    , '')
-                }`
-            )
+            const status = buff.display(true)
+            if (status) {
+                this.print(status)
+                continue
+            }
+            const details: string[] = []
+            for (const [mods, multiply] of [[buff.plus, false], [buff.times, true]] as const) {
+                for (const [stat, value] of Object.entries(mods)) {
+                    const entries = typeof value === 'number' ? [[stat, value] as const] : Object.entries(value ?? {})
+                    for (const [name, amount] of entries) {
+                        if (typeof amount !== 'number') continue
+                        const sign = multiply ? 'x' : amount >= 0 ? '+' : ''
+                        const label = name === stat ? stat : `${name} ${stat}`
+                        details.push(`${sign}${Number(amount.toFixed(2))} ${label}`)
+                    }
+                }
+            }
+            this.print(details.length ? `${buff.name}: ${details.join(', ')}` : buff.name)
         }
     }
 
@@ -796,6 +916,8 @@ class Player extends A2dCharacter {
         } else {
             this.pets.push(pet);
             pet.leader = this;
+            console.log(`${this.name} is a pacifist by default`)
+            pet.pacifist = true;
             if (!pet.name) {
                 let yn = 'n';
                 while (yn != 'y') {
@@ -808,10 +930,13 @@ class Player extends A2dCharacter {
             pet.onIdle(async function () {
                 this.leader = this.leader instanceof Character ? this.leader : this.location?.character(this.leader) || this;
                 if (this.leader.fighting) {
+                    this.pacifist = false;
                     await this.fight(this.leader.findEnemy());
                     console.log(`${this.leader.name}'s pet ${this.name} joins the fight against ${this.attackTarget?.name}.`)
                 } else {
                     await this.fight(null);
+                    console.log(`pet ${this.name} is idle`)
+                    this.pacifist = true;
                     this.clearEnemies();
                     // console.log(`${this.leader.name}'s pet ${this.name} is idle.`)
                 }
@@ -821,14 +946,18 @@ class Player extends A2dCharacter {
             }).onSlay(async (victim) => {
                 // player gets credit for pet's kills
                 await this.slay(victim);
-            }).onAttack(async (attacker) => {
+            }).off(
+                'attack'
+            ).onAttack(async (attacker) => {
                 if (attacker == this) {
+                    console.log(`pet ${this.name} turns on its owner.`)
                     pet.leader = '';
                     pet.off('slay').off('attack').off('idle').off('fight');
+                    pet.pacifist = false;
                     await pet.fight(this);
-                } else if (!this.hasEnemy(attacker) && !this.pets.includes(attacker)) {
-                    this.print(`<red>${attacker.name}<black> takes the initiative to attack you!`);
-                }
+                } // else if (!this.hasEnemy(attacker) && !this.pets.includes(attacker)) {
+                //     this.print(`<red>${attacker.name}<black> takes the initiative to attack you!`);
+                // }
             }).fightMove(async () => {
                 // pets will draw some fire for you
                 if (pet.attackTarget && this.attackTarget) {
@@ -980,12 +1109,18 @@ class Player extends A2dCharacter {
             this.color(gray)
             this.print("You don't have that.")
             return;
-        } else if (item[verb]) {
+        } else if (verb === 'use' ? item.usable : verb === 'eat' ? item.edible : item.drinkable) {
+            // Use handlers decide whether the item was spent (e.g. the earth potion).
+            if (verb === 'use') {
+                await item.use(this);
+                return;
+            }
+            howmany = Math.min(howmany, item.quantity);
             for (let i = 0; i < howmany; i++) {
                 if (i > 0) await this.game.pause(0.1);
                 await item[verb](this);
                 this.removeItem(item, 1);
-                if (this.dead || verb == 'use') return;
+                if (this.dead) return;
                 this.color(orange)
                 this.print(`${item.name} was consumed.`)
             }
@@ -994,7 +1129,7 @@ class Player extends A2dCharacter {
         }
         else {
             this.color(gray)
-            this.print("You can't eat that.")
+            this.print(`You can't ${verb} that.`)
         }
     }
 
@@ -1012,7 +1147,8 @@ class Player extends A2dCharacter {
                 if (this.equipment[slot]?.name === itemName) {
                     const item = this.equipment[slot];
                     this.equipment[slot] = null;
-                    item.unequip(this);
+                    await item.unequip(this);
+                    this.recoverStats({});
                     return;
                 }
             }
@@ -1072,11 +1208,18 @@ class Player extends A2dCharacter {
             await this.giveItem(this.equipment[slot]);
             await this.equipment[slot].unequip(this);
         }
-        this.removeItem(item, 1)
+        // A hand or armor slot holds one item, never the remaining inventory stack.
+        if (item.quantity > 1) {
+            item = item.copy();
+            item.quantity = 1;
+        }
+        await this.removeItem(item, 1)
         this.equipment[slot] = item
         if (item.equip) {
             await item.equip(this);
         }
+        // Apply the final caps only after both sides of the swap have finished.
+        this.recoverStats({});
     }
 
     async unequip(itemName: string) {
@@ -1084,7 +1227,8 @@ class Player extends A2dCharacter {
             if (this.equipment[slot]?.name === itemName) {
                 const item = this.equipment[slot];
                 this.equipment[slot] = null;
-                item.unequip(this);
+                await item.unequip(this);
+                this.recoverStats({});
                 this.giveItem(item);
                 this.print(`${item.name} unequipped.`)
                 return;
@@ -1215,7 +1359,12 @@ class Player extends A2dCharacter {
         this.color(black)
         if (this.abilities[spellName]) {
             console.log(`casting ${spellName}`)
-            await spells[spellName].call(this, this.attackTarget || this);
+            const target = this.game.combatManager.selectTarget(this);
+            if (!target && spellName !== 'shield' && spellName !== 'bloodlust') {
+                this.print("There is no target for that spell.");
+                return;
+            }
+            await spells[spellName].call(this, target ?? this);
         } else {
             console.log(`${spellName} failed.`)
             console.log(this.abilities)
@@ -1241,12 +1390,19 @@ class Player extends A2dCharacter {
             this.print("That's not here.")
         }
         else {
-            let displayName = item.display
-            this.getItem(itemName);
-            if (this.has(itemName)) {
-                this.print(`Got ${displayName}.`)
-                this.color(black)
+            const available = Math.round((this.max_carry - this.inventoryWeight) * 1000);
+            const unit = Math.round(item.size * 1000);
+            const count = unit > 0 ? Math.min(item.quantity, Math.floor(available / unit)) : item.quantity;
+            if (count <= 0) {
+                this.print("You can't carry any more.");
+                return;
             }
+            const left = item.quantity - count;
+            const displayName = left === 0 ? item.display : Object.assign(item.copy(), { quantity: count }).display;
+            await this.getItem(itemName, undefined, count);
+            if (this.inventory.has(item.name)) this.print(`Got ${displayName}.`);
+            this.color(black);
+            if (left) this.print("You can't carry any more.");
             if (item.equipment_slot && this.flags.assistant) {
                 this.color(magenta)
                 this.print(`Assistant -- Type \"wear ${item.name}\" to equip it.`)
@@ -1255,8 +1411,9 @@ class Player extends A2dCharacter {
     }
 
     async getAll() {
-        for (let item of this.location?.items ?? []) {
-            this.get(item.name);
+        for (const item of [...(this.location?.items ?? [])]) {
+            this.color(black)
+            await this.get(item.name);
         }
     }
 
@@ -1311,6 +1468,7 @@ class Player extends A2dCharacter {
         print("Here are some basic commands used in this game:")
         print(" n, s, e, w (for north, south, east, west): go in the specified direction.")
         print(" at times, you may also go northeast (ne), etc.")
+        print(" goto [place]: plan a route. Enter or go takes one step. Combat cancels it.")
         print(" look: see what's around you.")
         print(" get [item]: pick up an item.")
         print(" drop [item]: drop an item.")
@@ -1319,6 +1477,7 @@ class Player extends A2dCharacter {
         print(" fight [character]: attack a character.")
         print(" flee: run away from a fight.")
         print(" heal: heal yourself. Costs SP, gains HP.")
+        print(" rest: recover after 10 turns. An attack interrupts your rest.")
         print(" wield [item]: equip an item to fight.")
         print(" left wield [item]: equip an item in your left hand.")
         print(" cast [spell]: use a spell.")
@@ -1467,6 +1626,7 @@ class Player extends A2dCharacter {
     }
 
     async die(cause: any) {
+        this.restRemaining = 0;
         this.hp = Math.min(this.hp, 0);
         this.color(brightred, gray)
         if (cause instanceof Character) {
@@ -1474,12 +1634,6 @@ class Player extends A2dCharacter {
         } else {
             this.print(`You have died from ${cause}.`)
         }
-    }
-
-    get fighting(): boolean {
-        return this.location?.characters.some(character =>
-            this.hasEnemy(character)
-        ) || false;
     }
 
     async slay(character: Character | Character[]) {
@@ -1616,6 +1770,11 @@ class Player extends A2dCharacter {
         }
         console.log(`weapon damage: ${JSON.stringify(dam)}`)
         return dam;
+    }
+
+    modify_outgoing_damage(baseAmount: number, damageType: DamageTypes): number {
+        // do nothing, this is handled by weaponDamage
+        return baseAmount;
     }
 
     async cheat(command: string) {
@@ -1843,7 +2002,7 @@ class Player extends A2dCharacter {
                 Object.entries(this.buffs).map(([key, buff]) => [key, buff.save()])
             ),
             pets: this.pets.map(pet => pet.save()),
-            flags: this.flags,
+            flags: { ...this.flags, path: [] },
             assistantHintsUsed: this.assistantHintsUsed
         }
     }
@@ -1876,7 +2035,7 @@ class Player extends A2dCharacter {
             cheatMode: character.cheatMode,
             backDirection: character.backDirection,
             disabledCommands: character.disabledCommands,
-            flags: character.flags,
+            flags: { ...character.flags, path: [] },
             assistantHintsUsed: character.assistantHintsUsed,
             hp: Math.max(1, character._hp || character.hp),
             sp: character._sp || character.sp,

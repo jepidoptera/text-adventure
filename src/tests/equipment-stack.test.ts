@@ -1,0 +1,46 @@
+import { A2D } from '../scenarios/A2D/game.js';
+import { Player } from '../scenarios/A2D/player.js';
+
+beforeEach(() => { jest.useFakeTimers(); });
+afterEach(() => { jest.useRealTimers(); });
+
+test.each(['swap', 'unequip', 'remove'])('Nature ring %s respects hunger and lower caps', async action => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const player = game.player = new Player('Tester', 'spellcaster', game);
+    player.base_stats.max_hp = 70;
+    player.base_stats.max_sp = 50;
+    player.hunger = 0;
+    game.addItem({ name: 'ring_of_nature', container: player.inventory });
+    game.addItem({ name: 'ring_of_stone', container: player.inventory });
+    await player.equip('ring of nature', 'ring');
+    player.hp = player.max_hp;
+    player.sp = player.max_sp;
+    expect([player.hp, player.sp]).toEqual([105, 75]);
+    player.hunger = 15.5;
+    if (action === 'swap') await player.equip('ring of stone', 'ring');
+    if (action === 'unequip') await player.unequip('ring of nature');
+    if (action === 'remove') await player.removeItem('ring of nature');
+    expect([player.hp, player.sp]).toEqual([70, 46]);
+    if (action === 'swap') {
+        await player.equip('ring of nature', 'ring');
+        expect([player.hp, player.sp]).toEqual([70, 46]);
+    }
+});
+
+test('swapping a stacked weapon and wielding it offhand preserves the total', async () => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const player = game.player = new Player('Tester', 'spellcaster', game);
+    player.base_stats.strength = 14;
+    game.addItem({ name: 'mace', quantity: 8, container: player.inventory });
+    game.addItem({ name: 'spear', container: player.inventory });
+    await player.equip('mace', 'right hand');
+    expect(player.equipment['right hand']?.quantity).toBe(1);
+    expect(player.inventory.count('mace')).toBe(7);
+    await player.equip('spear', 'right hand');
+    expect(player.inventory.count('mace')).toBe(8);
+    await player.equip('mace', 'left hand');
+    expect(player.inventory.count('mace')).toBe(7);
+    expect(player.equipment['left hand']).not.toBe(player.inventory.item('mace'));
+    await player.unequip('mace');
+    expect(player.inventory.count('mace')).toBe(8);
+});

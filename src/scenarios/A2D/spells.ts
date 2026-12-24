@@ -1,3 +1,4 @@
+import { combatName } from './combat-names.js';
 import { Character, DamageTypes } from '../../game/character.js';
 import { A2dCharacter } from './characters.js';
 import { brightred, black, gray, magenta } from '../../game/colors.js';
@@ -5,7 +6,7 @@ import { getBuff } from './buffs.js';
 import { AttackDescriptors } from '../../game/item.js';
 import { highRandom, randomChoice, caps } from '../../game/utils.js';
 type SpellAction = (this: A2dCharacter, target: Character) => Promise<void>;
-const abilityLevels = ["None", "Novice", "Ameteur", "Competent", "Proficient", "Adept", "Expert", "Master", "Ultimate"]
+const abilityLevels = ["None", "Novice", "Amateur", "Competent", "Proficient", "Adept", "Expert", "Master", "Ultimate"]
 const spellPower = 1.0860331325016919
 
 const spells: Record<string, SpellAction> = {
@@ -35,13 +36,13 @@ const spells: Record<string, SpellAction> = {
         }).call(this, target)
     },
     fire: async function (this: A2dCharacter, target: Character) {
-        // fire is medium cost, medium damage, medium accuracy.
+        // fire is medium cost, medium damage, accuracy scales with skill.
         if (!checkRequirements.call(this, 'fire', 8 + this.abilities['fire'])) return;
         if (this.isPlayer) this.game.print(`<brightred>A jet of flame shoots towards ${target.name}.`);
         await damageSpell({
             spellName: 'magic fire',
             damage: highRandom() * (4 + (this.abilities['fire'] || 1) ** spellPower * 14 / 11) * this.magic_level,
-            accuracy: Math.random() * (this.coordination + 2 + (this.abilities['fire'] || 1) / 3),
+            accuracy: Math.random() * (2 + this.coordination * (this.abilities['fire'] || 1) / 3),
             damageType: 'fire',
             attackVerb: 'fire',
             damage_overflow: 0.5
@@ -127,17 +128,20 @@ const spells: Record<string, SpellAction> = {
 function checkRequirements(this: A2dCharacter, spellName: string, magicCost: number): boolean {
     if (!this.isPlayer) return true;
     if (!this.abilities[spellName]) {
-        // if (this.isPlayer) 
         this.game.print("You don't know that spell.");
         return false;
     } else if (this.mp < magicCost) {
-        // if (this.isPlayer) 
         this.game.print("You don't have enough magic.");
         return false;
     } else if (!this.attackTarget) {
-        // if (this.isPlayer) 
-        this.game.print("There is no target for that spell.");
-        return false;
+        // Try to find a target using the combat manager
+        const target = this.game.combatManager.selectTarget(this);
+        if (!target) {
+            this.game.print("There is no target for that spell.");
+            return false;
+        }
+        // Set the target for the spell
+        this.attackTarget = target;
     }
     this.mp -= magicCost;
     return true;
@@ -154,15 +158,20 @@ function damageSpell({ spellName, damage, accuracy, damageType, attackVerb, dama
 }) {
     return async function (this: A2dCharacter, target: Character) {
         // console.log(this.abilities)
+        const otherTargets = () => this.location?.characters.filter(character =>
+            character !== this && character !== target && !character.dead && !character.pacifist &&
+            !casualties.includes(character) && (this.game.combatManager.getEnemies(this).includes(character) ||
+                this.hasEnemy(character) || character.hasEnemy(this))
+        ) ?? [];
         let hit = accuracy > target.evasion;
         if (!hit) {
             console.log(`${target.name} dodges ${spellName}!`)
-            const otherEnemies = this.location?.characters.filter(character => {
-                (character.enemies.includes(this.name) || this.enemies.includes(character.name)) && !casualties.includes(character) && character !== target
-            }) || []
+            const otherEnemies = otherTargets();
             for (const char of otherEnemies) {
-                if (Math.random() * char.agility < Math.random() * otherEnemies.length) {
-                    this.game.print(`${caps(spellName)} misses ${target.name} and hits ${char.name} instead!`)
+                if (Math.random() * char.agility / 2 < highRandom(damage_overflow * 2)) {
+                    if (this.location?.playerPresent) {
+                        this.game.print(`${caps(spellName)} misses ${combatName(target)} and hits ${combatName(char)}!`)
+                    }
                     target = char;
                     hit = true;
                     break;
@@ -172,20 +181,20 @@ function damageSpell({ spellName, damage, accuracy, damageType, attackVerb, dama
         if (hit) {
             damage = Math.max(target.modify_incoming_damage(damage, damageType), 0);
             console.log(`${target.name} is hit by ${spellName} for ${damage} ${damageType} damage!`)
+            if (this.location?.playerPresent) {
+                this.game.color(damage ? black : gray)
+                this.game.print(this.describeAttack(target, spellName, attackVerb, damage, false))
+            }
         } else {
-            this.print(`<black>${caps(spellName)} misses ${target.name}.`);
-            return;
-        }
-        if (this.location?.playerPresent) {
-            this.game.color(damage ? black : gray)
-            this.game.print(this.describeAttack(target, spellName, attackVerb, damage, false))
+            if (this.location?.playerPresent) this.print(`<black>${caps(spellName)} misses ${combatName(target)}.`);
+            damage = 0;
         }
         if (damage >= target.hp) {
             casualties.push(target)
             damage = (damage - target.hp) * damage_overflow
             console.log(`${target.name} is dead from ${spellName}!`)
             if (damage_overflow) {
-                const otherEnemies = this.location?.characters.filter(character => (this.hasEnemy(character) || character.hasEnemy(this)) && !casualties.includes(character)) || []
+                const otherEnemies = otherTargets();
                 console.log(`damage overflows to ${otherEnemies.length} remaining enemies`)
                 const newTarget = randomChoice(otherEnemies)
                 if (newTarget) {

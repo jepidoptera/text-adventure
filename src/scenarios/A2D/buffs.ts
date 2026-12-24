@@ -6,29 +6,25 @@ import { Player } from "./player.js";
 type BuffCreator = (({ power, duration }: { power: number, duration: number }) => Buff) | (() => Buff);
 const buffs: { [key: string]: BuffCreator } = {
     shield: ({ power, duration }: { power: number, duration: number }) => {
-        let shieldPower = power
+        const defenses = (power: number) => {
+            const value = Math.ceil(power);
+            return {
+                magic: value, fire: value, electric: value, blunt: value,
+                sharp: value, cold: value, sonic: value
+            };
+        };
         return new Buff({
             name: 'shield',
             duration: duration,
             power: power,
-            plus: {
-                defense: {
-                    'magic': Math.ceil(shieldPower),
-                    'fire': Math.ceil(shieldPower),
-                    'electric': Math.ceil(shieldPower),
-                    'blunt': Math.ceil(shieldPower),
-                    'sharp': Math.ceil(shieldPower),
-                    'cold': Math.ceil(shieldPower),
-                    'sonic': Math.ceil(shieldPower)
-                }
-            }
+            plus: { defense: defenses(power) }
         }).onTurn(async function () {
             // declines linearly
             this.power *= this.duration / (this.duration + 1);
-            shieldPower = this.power;
-            console.log('shield:', shieldPower)
-        }).onDisplay(function () {
-            return `<brightcyan>Shield: ${Math.ceil(shieldPower)}`
+            this.plus.defense = defenses(this.power);
+        }).onDisplay(function (detailed) {
+            if (!detailed) return `<brightcyan>Shield: ${this.plus.defense?.magic}`;
+            return `<brightcyan>Shield: +${this.plus.defense?.magic} defense (${Math.ceil(this.duration / 10)} turns)`
         })
     },
     bloodlust: ({ power, duration }: { power: number, duration: number }) => {
@@ -46,7 +42,7 @@ const buffs: { [key: string]: BuffCreator } = {
             this.plus.strength = Math.ceil(this.power);
             this.plus.coordination = this.power / 4;
         }).onDisplay(function () {
-            return `<brightred>Bloodlust: ${Math.ceil(this.power)}`;
+            return `<brightred>Bloodlust: +${this.plus.strength} strength, +${Number(this.plus.coordination?.toFixed(2))} coordination (${Math.ceil(this.duration / 10)} turns)`;
         })
     },
     fear: ({ power, duration }: { power: number, duration: number }) => {
@@ -96,7 +92,7 @@ const buffs: { [key: string]: BuffCreator } = {
                     this.game.color(black, darkwhite);
                     this.game.print();
                 }
-                this.character.hurt({ 'poison': poisonDam }, "poison");
+                await this.character.hurt({ 'poison': poisonDam }, "poison");
                 poisonDam = 0;
             }
             this.power *= this.duration / (this.duration + 1);
@@ -104,6 +100,19 @@ const buffs: { [key: string]: BuffCreator } = {
             this.power += buff.power;
             this.duration += buff.duration;
             return this;
+        }).onDisplay(function (detailed) {
+            // Include the partial damage accumulated since the last poison hit.
+            const remaining = 10 - displayTurns % 10;
+            if (this.duration < remaining) return detailed ? '<green>Poison: fading' : '<green>Poison: 0';
+            let damage = poisonDam;
+            let power = this.power;
+            for (let i = 0; i < remaining; i++) {
+                damage += power / 10;
+                const duration = this.duration - i;
+                power *= duration / (duration + 1);
+            }
+            if (!detailed) return `<green>Poison: ${Math.ceil(damage)}`;
+            return `<green>Poison: -${Math.ceil(damage)} HP next hit (${Math.ceil(this.duration / 10)} turns)`;
         })
     },
     antidote: ({ power, duration }: { power: number, duration: number }) => {

@@ -68,7 +68,7 @@ class A2D extends GameState {
         this.print(introStr)
     }
 
-    async start() {
+    async start(): Promise<void> {
         this.intro();
         await this.getKey();
         this.clear();
@@ -92,8 +92,7 @@ class A2D extends GameState {
             }
             this.saveName = this.player.name;
         } else {
-            // glitch on client side
-            return;
+            return this.start();
         }
         this.player.game = this;
         clearInterval(this.respawnInterval);
@@ -114,7 +113,7 @@ class A2D extends GameState {
     async main() {
         console.log('starting main loop');
         while (!this.player.dead) {
-            // await this.player.turn();
+            const activePlayer = this.player;
             let characters = this.characters;
             if (!characters.includes(this.player)) {
                 throw new Error('player is not in characters list');
@@ -123,7 +122,10 @@ class A2D extends GameState {
                 if (this.player.dead) {
                     break;
                 } else if (!character.dead) {
-                    character.time += character.speed;
+                    // Rest uses normal world rounds without banking extra actions.
+                    if (character !== this.player || !this.player.resting) {
+                        character.time += character.speed;
+                    }
                     if (character.isPlayer) {
                         console.log(`player time: ${character.time}`);
                         console.log(`player next action: ${character.actionQueue[0]?.command}`);
@@ -149,9 +151,22 @@ class A2D extends GameState {
                     }
                     if (character.time >= 0) {
                         await character.turn();
+                        if (activePlayer.quitRequested) {
+                            clearInterval(this.respawnInterval);
+                            return this.start();
+                        }
+                        // Loading replaces the entire world, including this turn's roster.
+                        if (this.player !== activePlayer) break;
                     }
-                    for (let buff of Object.values(character.buffs)) {
-                        await buff.turn();
+                    // A rest round represents one full player turn (ten buff ticks).
+                    // Advance it here instead of also applying the ordinary single tick.
+                    const ticks = character === activePlayer && activePlayer.resting ? 10 : 1;
+                    for (let tick = 0; tick < ticks; tick++) {
+                        for (const buff of Object.values(character.buffs)) {
+                            await buff.turn();
+                            if (character.dead) break;
+                        }
+                        if (character.dead || (ticks > 1 && !activePlayer.resting)) break;
                     }
                 } else if (character.respawnCountdown < 0) {
                     character.respawnCountdown = 0;
@@ -159,11 +174,11 @@ class A2D extends GameState {
                 }
             }
             console.log('------------------------Character loop complete------------------------')
-            await this.pause(0.01);
+            // await this.pause(0.01);
         }
+        clearInterval(this.respawnInterval);
         this.print('Press any key to continue.')
         await this.getKey();
-        // start over on quit
         this.start();
     }
 
@@ -216,14 +231,17 @@ class A2D extends GameState {
     }
 
     async load(saveName: string): Promise<boolean> {
+        const previousSave = this.saveName;
         const gamestate = await this._load(saveName) as any;
         if (gamestate === null) {
+            this.saveName = previousSave;
             this.print(`Character ${saveName} not found.`)
             return false;
         }
         await this.loadScenario(gamestate)
         console.log('loaded scenario')
-        this.player = await new Player('', '', this).load(this.playerData);
+        this.player = new Player('', '', this);
+        await this.player.load(this.playerData);
         return true;
     }
 

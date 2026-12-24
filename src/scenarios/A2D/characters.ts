@@ -1,4 +1,5 @@
 import { Location } from "../../game/location.js";
+import { combatName, isPet } from "./combat-names.js";
 import { Character, CharacterParams, pronouns, DamageTypes, damageTypesList } from "../../game/character.js";
 import { Player } from "./player.js";
 import { Item, AttackDescriptors } from "../../game/item.js";
@@ -153,26 +154,19 @@ class A2dCharacter extends Character {
         let does = ''
         let callAttack = ''
 
-        const num_enemies = this.location?.characters.filter(c => {
-            return c.hasEnemy(this)
-        }).length || 0
-        const num_allies = this.location?.characters.filter(c => {
-            return c.hasEnemy(target)
-        }).length || 0
-
-        const attackerPronouns = {
-            subject: num_allies == 0 || this.isPlayer ? this.pronouns.subject : this.fight_description,
-            object: num_allies == 0 || this.isPlayer ? this.pronouns.object : this.fight_description,
-            possessive: num_allies == 0 || this.isPlayer ? this.pronouns.possessive : `${this.fight_description}'s`
-        }
-        const targetPronouns = {
-            subject: num_enemies == 1 || target.isPlayer ? target.pronouns.subject : target.fight_description,
-            object: num_enemies == 1 || target.isPlayer ? target.pronouns.object : target.fight_description,
-            possessive: num_enemies == 1 || target.isPlayer ? target.pronouns.possessive : `${target.fight_description}'s`
-        }
-        const s = ['you', 'they'].includes(this.pronouns.subject) ? (str: string) => str : plural
-        const t_s = ['you', 'they'].includes(target.pronouns.subject) ? (str: string) => str : plural
-        const t_be = ['you', 'they'].includes(target.pronouns.subject) ? 'are' : 'is'
+        const group = this.location?.characters.some(c =>
+            c !== this && c !== target && !c.dead && (c.fighting || c.hasAttackTarget)
+        );
+        const named = (name: string) => ({ subject: name, object: name, possessive: `${name}'s` });
+        const attackerPronouns = this.isPlayer ? this.pronouns : named(combatName(this));
+        const description = combatName(target);
+        const targetPronouns = !target.isPlayer && (group || isPet(target) || isPet(this))
+            ? named(description) : target.pronouns;
+        // Agree with the displayed subject, which can be a name instead of a pronoun.
+        const s = ['you', 'they'].includes(attackerPronouns.subject) ? (str: string) => str : plural
+        const pluralTarget = ['you', 'they'].includes(targetPronouns.subject);
+        const t_s = pluralTarget ? (str: string) => str : plural
+        const t_be = pluralTarget ? 'are' : 'is'
 
         if (DT < 0) {
             does = `${caps(attackerPronouns.subject)} ${s('miss')} ${targetPronouns.object} with ${weaponName}!`
@@ -225,7 +219,7 @@ class A2dCharacter extends Character {
                 if (DT >= 500) { does = `${caps(targetPronouns.possessive)} family is saved the cost of cremation, as ${target.pronouns.possessive} ashes scatter to the wind.` };
                 break;
             case ("bow"):
-                if (DT >= 0) does = `${target.fight_description} barely ${t_s('notice')} ${attackerPronouns.possessive} arrow striking ${target.pronouns.object}.`;
+                if (DT >= 0) does = `${description} barely ${t_s('notice')} ${attackerPronouns.possessive} arrow striking ${target.pronouns.object}.`;
                 if (DT >= 5) { does = `${caps(targetPronouns.subject)} ${t_s('take')} minimal damage.` };
                 if (DT >= 12) { does = `${caps(targetPronouns.subject)} ${t_be} minorly wounded.` };
                 if (DT >= 25) { does = `${caps(targetPronouns.subject)} ${t_s('sustain')} a major injury.` };
@@ -233,7 +227,7 @@ class A2dCharacter extends Character {
                 if (DT >= 100) { does = `${caps(targetPronouns.subject)} ${t_be} slain instantly.` };
                 if (DT >= 400) { does = `${caps(attackerPronouns.possessive)} arrow punches through ${targetPronouns.object}, leaving a hole the size of your fist.` };
                 if (DT >= 1000) { does = `${caps(targetPronouns.subject)} ${t_be} ripped messily in half.` };
-                if (DT >= 2500) { does = `Tiny pieces of ${target.fight_description} fly in all directions.` };
+                if (DT >= 2500) { does = `Tiny pieces of ${description} fly in all directions.` };
                 if (call_attack) callAttack = `${caps(attackerPronouns.subject)} ${s('shoot')} an arrow at ${targetPronouns.object}!`;
                 break;
             case ("magic"):
@@ -272,8 +266,8 @@ class A2dCharacter extends Character {
                 if (call_attack) callAttack = `${caps(attackerPronouns.subject)} ${s('attack')} ${targetPronouns.object} with ${weaponName}!`
                 break;
             case ("sonic"):
-                does = `${caps(attackerPronouns.possessive)} ${weaponName} has no effect.`;
-                if (DT > 0) does = `${caps(attackerPronouns.possessive)} ${weaponName} irritates ${targetPronouns.object}, making ${targetPronouns.object} wince.`;
+                does = `${caps(attackerPronouns.possessive)} ${weaponName} has no effect on ${targetPronouns.object}.`;
+                if (DT > 0) does = `${caps(attackerPronouns.possessive)} ${weaponName} irritates ${targetPronouns.object}, making ${target.pronouns.object} wince.`;
                 if (DT >= 5) { does = `${caps(attackerPronouns.possessive)} ${weaponName} stings ${targetPronouns.object}, making ${target.pronouns.object} grit ${target.pronouns.possessive} teeth.` };
                 if (DT >= 10) { does = `${caps(attackerPronouns.possessive)} ${weaponName} stabs at ${targetPronouns.possessive} ears, and ${target.pronouns.subject} ${t_s('feel')} momentarily faint.` };
                 if (DT >= 20) { does = `${caps(attackerPronouns.possessive)} ${weaponName} hits ${targetPronouns.object} full in the face, making ${target.pronouns.possessive} ears ring.` };
@@ -293,6 +287,10 @@ class A2dCharacter extends Character {
                 if (DT >= 220) { does = `${caps(attackerPronouns.subject)} ${s('crush')} ${targetPronouns.object} with ${weaponName}, snapping ${target.pronouns.possessive} bones like dry twigs.` };
                 if (DT >= 500) { does = `${caps(attackerPronouns.subject)} ${s('snap')} ${targetPronouns.object} up and ${s('pick')} the bones from ${this.pronouns.possessive} teeth.` };
                 break;
+        }
+        if (group && DT >= 0 && !this.isPlayer && !callAttack &&
+            ['electric', 'magic', 'blades', 'bow'].includes(attackVerb)) {
+            callAttack = `${caps(attackerPronouns.possessive)} ${weaponName} hits ${targetPronouns.object}!`;
         }
         does = lineBreak(does);
         if (!this.isPlayer && !target.isPlayer && !callAttack && call_attack) callAttack = `${caps(attackerPronouns.subject)} ${s('attack')} ${targetPronouns.object} with ${weaponName}!`
@@ -518,6 +516,12 @@ const actions = {
                 location: randomChoice(locations),
             })
         }
+    },
+    follow(character: Character) {
+        return async function (this: Character) {
+            if (this.fighting) return;
+            await this.goto(character.location!);
+        }
     }
 }
 
@@ -627,6 +631,10 @@ const characters = {
         ).onAttack(
             actions.declare_war
         ).dialog(async function (player: Character) {
+            if (this.fighting) {
+                this.print("Not now! Can't you see I'm busy!")
+                return;
+            }
             const assignMission = async () => {
                 this.game.flags.ierdale_mission = 'yes';
                 this.print("You are a true hero. GLORY TO IERDALE!")
@@ -644,6 +652,7 @@ const characters = {
                 this.print("<recieved pocket ballista>")
             }
             const completeMission = async () => {
+                this.game.flags.ierdale_mission = 'finished';
                 this.print("You have it!  You have saved us ALL!")
                 await this.pause(2)
                 this.print("Here is the rest of your reward.")
@@ -748,6 +757,11 @@ const characters = {
                 } else {
                     this.print("You have accepted the mission.  Go to Grobin and steal the Mighty Gigasarm!")
                 }
+            } else if (this.game.flags.ierdale_mission == 'finished') {
+                this.print(`Fantasic work, ${caps(player.name)}!`)
+                this.print("Your name will be remembered in the annals of Ierdale history!")
+                this.print("The strange thing is that when the final battle came, Ieadon didn't show up.")
+                this.print("Lucky for us. But after seeing you fight, I wonder if he was afraid of YOU!")
             }
         }).fightMove(
             actions.call_help('security_guard')
@@ -901,9 +915,13 @@ const characters = {
                 await soldier.fight(this.attackTarget)
             }
         }).dialog(async function (player: Character) {
-            this.print("Ieadon is nowhere to be found, and our best intelligence is that he has")
-            this.print("joined the Orcs.  We must prepare for the worst.  We have locked the gates")
-            this.print("and are preparing for a siege.")
+            if (this.game.flags.ierdale_mission == 'complete') {
+                this.print()
+            } else {
+                this.print("Ieadon is nowhere to be found, and our best intelligence is that he has")
+                this.print("joined the Orcs.  We must prepare for the worst.  We have locked the gates")
+                this.print("and are preparing for a siege.")
+            }
         });
     },
 
@@ -1049,7 +1067,12 @@ const characters = {
                 this.print(`Selling price: ${item.value}`);
             }
             this.print("How many?")
-            const quantity: number = Math.min(parseInt(await player.game.input()) || 0, player.itemCount(itemName));
+            const input = (await player.game.input()).trim();
+            if (!/^\d+$/.test(input)) {
+                this.print("type a number.");
+                return;
+            }
+            const quantity = Math.min(Number(input), player.itemCount(itemName));
             const payment = item.value * quantity;
             if (quantity > 0) {
                 this.print("Thanks, here's your money - HEHEHAHAHOHOHO!!")
@@ -1231,8 +1254,18 @@ const characters = {
         ).dialog(async function (player: Character) {
             if (this.game.flags.biadon && !this.game.flags.ierdale_mission) {
                 this.print("You've heard the news? I fear the orcish attack is imminent. Arm yourself!");
-            } else if (this.game.flags.ierdale_mission) {
+            } else if (this.game.flags.ierdale_mission == 'yes') {
                 this.print(`Good luck with your mission, brave ${player.name}. We're all counting on you!`);
+            } else if (this.game.flags.ierdale_mission == 'finished') {
+                this.print(`Thank you for your help, ${player.name}. Ierdale is safe again today.`);
+                this.print("The mighty gigasarm looks well on you, and you've earned it.")
+                this.print()
+                this.print("What became of Ieadon, I don't know, but he must have gone into hiding...")
+                this.print("...somewhere.")
+                await this.pause(7)
+                this.print("What's that you say? He has something you need? Hmm...")
+                this.print("I would try asking around town, it's possible that someone knows something.")
+                this.print("Word does get around.")
             } else if (player.has("bug repellent")) {
                 this.print("Whats that you're holding in your hand?");
                 this.print();
@@ -1812,6 +1845,9 @@ const characters = {
             }
         }).onEncounter(async function (character) {
             if (character.alignment !== this.alignment && (character.flags.enemy_of_orcs || !character.flags.orc_pass)) {
+                if (character.pacifist) {
+                    console.log(`${character.name} is a pacifist and won't attack the dark angel.`);
+                }
                 await this.fight(character)
             }
         }).onAttack(async function (attacker) {
@@ -1861,7 +1897,7 @@ const characters = {
             aliases: ['emissary', 'orcs'],
             pronouns: pronouns.female,
             fight_description: 'orc emissary',
-            max_hp: 250,
+            max_hp: 1250,
             damage: { blunt: 19, sharp: 74, magic: 24 },
             weaponName: 'mighty gigasarm',
             attackVerb: 'axe',
@@ -1873,6 +1909,7 @@ const characters = {
             flags: { enemy_of_ierdale: true },
             respawns: false,
             chase: true,
+            pacifist: false,
         }).dialog(async function (player: Character) {
             this.print(`I am the emissary of the orcs. I'm seeking you in particular, `, 1)
             this.color(red)
@@ -1917,13 +1954,18 @@ const characters = {
                     } else {
                         console.log('Orcish stronghold not found!');
                     }
+                    await this.go(this.flags.path.shift());
+                    player.flags.orc_pass = true;
+                    player.flags.enemy_of_orcs = false;
                 } else {
                     this.print("That means death.");
+                    this.pacifist = false;
                     await this.pause(2);
                     await this.fight(player);
                 }
             } else {
                 this.print("I'm sorry to hear that. You die now.");
+                this.pacifist = false;
                 await this.fight(player)
             }
         }).onEncounter(async function (player) {
@@ -1936,11 +1978,11 @@ const characters = {
                 } else if (this.flags.path) {
                     this.color(magenta);
                     this.print("Orcish emissary -- follow me.");
-                    this.go(this.flags.path.shift());
+                    await this.go(this.flags.path.shift());
                 }
             }
         }).onAttack(async function (attacker) {
-            if (attacker.isPlayer && attacker.flags.orc_pass && !this.flags.minions) {
+            if (attacker.isPlayer && !this.flags.minions) {
                 this.color(red);
                 this.print("Minions! Help!");
                 attacker.flags.orc_pass = false;
@@ -2486,7 +2528,7 @@ const characters = {
             game: game,
             key: 'spiny monstrosity',
             pronouns: pronouns.female,
-            max_hp: 1200,
+            max_hp: 800,
             damage: { blunt: 26, sharp: 75 },
             weaponName: 'horns',
             attackVerb: 'stab',
@@ -2503,9 +2545,6 @@ const characters = {
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'sharp') || 0
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'poison') || 0
                 console.log('poison damage =', dam)
-                let currentPoison = this.attackTarget?.getBuff('poison')?.power || 0;
-                currentPoison += Math.max(dam, 0);
-                if (currentPoison) this.attackTarget?.addBuff(getBuff('poison')({ power: currentPoison, duration: currentPoison }))
                 await this.fight(randomChoice(this.location?.characters.filter(c => c != this && c.alignment != 'fairy') ?? []))
                 if (this.location?.playerPresent) {
                     if (this.attackTarget?.isPlayer) {
@@ -2513,10 +2552,8 @@ const characters = {
                     } else if (this.location?.playerPresent) {
                         this.print("Spiny monstrosity shoots her poisoned spikes at " + this.attackTarget?.key + "!", 1)
                     }
-                    await this.pause(1);
-                    this.print(`<brightgreen, black>  +${Math.ceil(dam)} poison!`);
-                    await this.pause(0.5);
                 }
+                await this.attackTarget?.addBuff(getBuff('poison')({ power: dam, duration: dam }))
             }
         }).onIdle(
             actions.wander({ bounds: ['corroded gate'] })
@@ -2619,7 +2656,7 @@ const characters = {
                         if (!this.location?.playerPresent && Math.random() < 1 / 4) {
                             console.log('termite soldier dies in darkness.')
                             await this.die()
-                        } else {
+                        } else if (!this.fighting) {
                             console.log('termite soldier wanders.')
                             this.action({ command: randomChoice(Array.from(this.location?.adjacent.keys() ?? [])) })
                         }
@@ -2698,7 +2735,8 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'fairy queen',
-            items: ['elven bow', { name: 'gold', quantity: 100 }, 'magic acorn'],
+            aliases: ['fairy', 'queen'],
+            items: ['elven bow', { name: 'gold', quantity: 12345 }, 'magic acorn'],
             max_hp: 1000,
             damage: { blunt: 5, sharp: 45, magic: 70 },
             weaponName: 'elven bow',
@@ -2770,7 +2808,7 @@ const characters = {
             coordination: 4,
             agility: 1,
             hostile: true,
-            alignment: 'evil',
+            alignment: 'desert',
             pronouns: pronouns.inhuman,
         });
     },
@@ -2800,8 +2838,8 @@ const characters = {
             game: game,
             key: 'cat woman',
             items: ['axe_of_the_cat', { name: 'gold', quantity: 25 }],
-            max_hp: 400,
-            damage: { blunt: 75, sharp: 100 },
+            max_hp: 800,
+            damage: { magic: 75, sharp: 100 },
             magic_level: 200,
             weaponName: 'axe of the cat',
             attackVerb: 'axe',
@@ -2813,7 +2851,7 @@ const characters = {
             spellChance: () => Math.random() < 1 / 5,
             respawns: false,
             hostile: true,
-            alignment: 'fairy',
+            alignment: 'evil',
         }).fightMove(actions.max_heal)
     },
 
@@ -3135,13 +3173,17 @@ const characters = {
                         this.print("Is this ok? [y/n]");
                         if (await this.getKey(['y', 'n']) == "y") {
                             this.game.player.flags.enemy_of_ierdale = true
-                            const soldiers = [
-                                this.game.addCharacter({ key: 'orc_amazon', location: this.location! }),
-                                this.game.addCharacter({ key: 'orc_behemoth', location: this.location! }),
-                                this.game.addCharacter({ key: 'orc_behemoth', location: this.location! }),
-                                this.game.addCharacter({ key: 'gryphon', location: this.location! })
-                            ].filter(c => c) as Character[];
-                            soldiers.forEach(soldier => soldier.following = player.name);
+                            const soldiers = ['orc_amazon', 'orc_behemoth', 'orc_behemoth', 'gryphon']
+                            game = this.game;
+                            soldiers.forEach(
+                                soldier => game.addCharacter(
+                                    { key: soldier, location: this.location! }
+                                )?.onIdle(
+                                    actions.follow(player)
+                                ).onAttack(
+                                    actions.call_help('orc_amazon', 'orc_behemoth', 'orc_emissary', 'orc_behemoth', 'orcish_soldier', 'grogren')
+                                )
+                            );
                             this.print("Here, take these soldiers and this gryphon on your way.");
                             this.print("Good luck and remeber you must kill EVERY LAST soldier and general in Ierdale.");
                         } else {
@@ -3681,7 +3723,7 @@ const characters = {
         );
     },
 
-    sandworm(game: GameState) {
+    "sandworm"(game: GameState) {
         return new A2dCharacter({
             game: game,
             key: 'sandworm',
@@ -3694,10 +3736,11 @@ const characters = {
             fight_description: 'HUGE sandworm',
             coordination: 4,
             agility: 0,
+            alignment: 'desert',
         });
     },
 
-    sand_scout(game: GameState) {
+    "sand_scout"(game: GameState) {
         return new A2dCharacter({
             game: game,
             key: 'sand scout',
@@ -3712,10 +3755,11 @@ const characters = {
             agility: 10,
             coordination: 7,
             armor: { blunt: 30, sharp: 30, magic: 30 },
+            alignment: 'desert',
         });
     },
 
-    rock_hydra(game: GameState) {
+    "rock_hydra"(game: GameState) {
         return new A2dCharacter({
             game: game,
             key: 'rock hydra',
@@ -3729,29 +3773,32 @@ const characters = {
             coordination: 4,
             agility: 1,
             hostile: true,
-            alignment: 'evil',
+            alignment: 'desert',
             buff: { times: { damage: { sharp: 0.5, electric: 0.5 } } },
             pronouns: pronouns.male,
         });
     },
 
-    "desert cobra": (game: GameState) => new A2dCharacter({
-        game: game,
-        key: 'desert cobra',
-        pronouns: randomChoice([pronouns.male, pronouns.female]),
-        max_hp: 130,
-        damage: { blunt: 2, sharp: 40 },
-        weaponName: 'fangs',
-        attackVerb: 'bite',
-        fight_description: 'venemous cobra',
-        coordination: 6,
-        agility: 14,
-        hostile: true,
-        alignment: 'evil',
-    }).onDealDamage(async function (target, damage) {
-        const poisonLevel = damage['sharp'] ?? 0;
-        if (poisonLevel) target.addBuff(getBuff('poison')({ power: poisonLevel, duration: poisonLevel }))
-    }).onIdle(actions.wander({ bounds: ['desert outpost'] })),
+    "desert cobra"(game: GameState) {
+        return new A2dCharacter({
+            game: game,
+            key: 'desert cobra',
+            aliases: ['cobra'],
+            pronouns: randomChoice([pronouns.male, pronouns.female]),
+            max_hp: 130,
+            damage: { blunt: 2, sharp: 40 },
+            weaponName: 'fangs',
+            attackVerb: 'bite',
+            fight_description: 'venemous cobra',
+            coordination: 6,
+            agility: 14,
+            hostile: true,
+            alignment: 'desert',
+        }).onDealDamage(async function (target, damage) {
+            const poisonLevel = damage['sharp'] ?? 0;
+            if (poisonLevel) await target.addBuff(getBuff('poison')({ power: poisonLevel, duration: poisonLevel }))
+        }).onIdle(actions.wander({ bounds: ['desert outpost'] }))
+    },
 
     hen(game: GameState) {
         return new A2dCharacter({
@@ -4008,8 +4055,10 @@ const characters = {
         })
     },
 
-    lion(game: GameState) {
-        const gender = randomChoice(['male', 'female']) as keyof typeof pronouns;
+    lion(game: GameState, savedName?: string) {
+        const gender = savedName === 'lioness' ? 'female'
+            : savedName === 'lion' ? 'male'
+            : randomChoice(['male', 'female'] as const);
         return new A2dCharacter({
             game: game,
             key: gender == 'male' ? 'lion' : 'lioness',
@@ -4238,7 +4287,7 @@ const characters = {
                     this.print("The devilish side of you regrets that decision.")
                     const evil_you = new A2dCharacter({
                         key: `evil ${player.name}`,
-                        pronouns: { subject: 'you', object: 'yourself', possessive: 'your' },
+                        pronouns: { subject: 'evil you', object: 'evil you', possessive: "your double's" },
                         max_hp: player.max_hp,
                         weaponName: player.equipment['right hand']?.name || 'fist',
                         attackVerb: player.equipment['right hand']?.attackVerb || 'club',
@@ -4267,10 +4316,9 @@ const characters = {
                         respawns: false,
                         persist: false
                     }).fightMove(async function () {
-                        player.pronouns.object = 'yourself';
                         if (this.hp < this.max_hp / 2) {
                             this.color(magenta)
-                            this.print(`${caps(this.name)} heals yourself!`)
+                            this.print("Evil you regains health!")
                             this.hp += player.healing;
                         } else if (player.class_name == 'spellcaster') {
                             const spell = randomChoice([
@@ -4283,12 +4331,9 @@ const characters = {
                             this.print(`${caps(this.name)} casts ${spell}!`);
                             spells[spell].bind(this)(player);
                         } else {
-                            this.print(`${caps(this.name)} attacks with your other hand!`);
+                            this.print("Evil you makes an offhand attack!");
                             this.attack(player, this.flags['left hand']?.name, this.flags['left hand']?.damage);
                         }
-                    }).onIdle(async function () {
-                        player.pronouns.object = 'you';
-                        console.log('evil you is having a turn.');
                     })
                     evil_you.unique_id = `evil ${player.unique_id}`;
                     player.clearEnemies();
@@ -4297,6 +4342,9 @@ const characters = {
                     await evil_you.fight(player);
                     await player.fight(evil_you);
                     await evil_you.attack(player, evil_you.weaponName, evil_you.base_damage);
+                    // The pending melee command supplies the player's opening swing.
+                    // Return control before either 10-unit attack timer fires again.
+                    player.time = Math.max(player.time, -5);
                 } else {
                     this.print("Now you will be punished!")
                     this.print()
@@ -4498,7 +4546,7 @@ const characters = {
             },
             classDiscount: { 'thief': 25, 'fighter': 25 },
             result: (player) => {
-                player.base_stats.offhand += Math.min(Math.floor(((1 - player.base_stats.offhand) / 4) * 100 + 1.5) / 100, 1);
+                player.base_stats.offhand = Math.min(player.base_stats.offhand + Math.floor(((1 - player.base_stats.offhand) / 4) * 100 + 1.5) / 100, 1);
                 if (player.isPlayer) player.game.print(`Your left-handed capabilities increased.  Congradulations, offhand is now: ${Math.floor(player.base_stats.offhand * 100)}%`);
             }
         })).interaction('train', async function (player) {
@@ -4910,6 +4958,7 @@ const characters = {
             this.color(black, darkwhite)
             this.game.clear()
         }).onDeparture(async function (character, direction) {
+            console.log
             if (this.attackTarget == character) {
                 await this.go(direction);
             }
@@ -5014,19 +5063,21 @@ const characters = {
             this.pause((5));
             this.print("Can you figure out who he is?");
             this.print("KAKAKAKAKAKAKAKA");
+            if (this.game.flags.biadon) return;
             this.game.flags.biadon = true;
             const blobin = this.game.find_character('Blobin')
             const grogren = this.game.find_character('Grogren')
-            const barracks = this.game.find_location('Orc Barracks')
-            if (blobin && grogren && barracks) {
-                await blobin.relocate(barracks)
-                await grogren.relocate(barracks)
+            const stronghold = this.game.find_location('Orcish Stronghold');
+            if (blobin && grogren && stronghold) {
+                await blobin.relocate(stronghold)
+                await grogren.relocate(stronghold)
+                console.log('Blobin and Grogren moved to barracks')
             } else if (!blobin) {
                 console.log('Blobin not found')
             } else if (!grogren) {
                 console.log('Grogren not found')
-            } else if (!barracks) {
-                console.log('Orc barracks not found')
+            } else if (!stronghold) {
+                console.log('Orc stronghold not found')
             }
             this.game.addCharacter({ key: 'orc_emissary', location: 197 })
             const dispatches = [
@@ -5145,13 +5196,14 @@ const characters = {
             actions.wander({ bounds: ['corroded gate', 'meadow', 'fork of nod', 'bog', 'cobblestone road'] })
         ).onRespawn(async function () {
             await this.game.removeCharacter(this);
+            this.respawns = false;
             this.game.addCharacter({
                 key: randomChoice(['mutant hedgehog', 'giant scorpion', 'ogre', 'bandit', 'gogglebird']),
                 location: randomChoice(this.game.find_all_locations('Path of Nod'))
             })
         }).onDealDamage(async function (target, damage) {
             const tdam = Object.values(damage).reduce((a, b) => a + b, 0)
-            target.addBuff(getBuff('poison')({ power: tdam, duration: tdam }))
+            await target.addBuff(getBuff('poison')({ power: tdam, duration: tdam }))
         })
     },
 
@@ -5180,16 +5232,15 @@ const characters = {
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'sharp') || 0
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'poison') || 0
                 console.log('poison damage =', dam)
-                this.attackTarget?.addBuff(getBuff('poison')({ power: dam, duration: dam }))
-                console.log(`duration: ${this.attackTarget?.getBuff('poison')?.duration}`)
                 if (this.location?.playerPresent) {
                     if (this.attackTarget?.isPlayer) {
                         this.print("Mutant hedgehog shoots its poisoned spikes at you!", 1)
                     } else {
                         this.print("Mutant hedgehog shoots its poisoned spikes at " + this.attackTarget?.name + "!", 1)
                     }
-
                 }
+                await this.attackTarget?.addBuff(getBuff('poison')({ power: dam, duration: dam }))
+                console.log(`duration: ${this.attackTarget?.getBuff('poison')?.duration}`)
             }
         }).onIdle(
             actions.wander({ bounds: ['corroded gate', 'meadow', 'fork of nod', 'bog', 'cobblestone road'] })
@@ -5391,7 +5442,7 @@ const characters = {
             damage: { blunt: 7, sharp: 15 },
             weaponName: 'teeth',
             attackVerb: 'bite',
-            fight_description: 'wolf',
+            fight_description: 'attack dog',
             coordination: 7,
             agility: 7,
             armor: { blunt: 0 },

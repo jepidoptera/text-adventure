@@ -3,7 +3,7 @@ import { black, blue, green, cyan, red, magenta, orange, darkwhite, gray, bright
 import { Character, Buff, DamageTypes } from "../../game/character.js";
 import { getBuff } from "./buffs.js";
 import { musicc$ } from "./utils.js";
-import { lineBreak } from "../../game/utils.js";
+import { caps, lineBreak } from "../../game/utils.js";
 import { GameState } from "../../game/game.js";
 
 const items = {
@@ -226,7 +226,8 @@ const items = {
         }).on_eat(async function (player) {
             player.recoverStats({ mp: player.max_hp, sp: player.max_sp, hp: player.max_mp })
             player.hunger = Math.min(player.hunger, 0)
-            player.removeBuff('poison')
+            if (player.getBuff('poison')) player.removeBuff('poison')
+            player.addBuff(getBuff('heal')({ power: 10, duration: 100 }))
         })
     },
     "serpent horn"(game: GameState) {
@@ -438,9 +439,9 @@ const items = {
         return new Item({
             name: 'axe of the cat',
             size: 5.0,
-            value: 402,
-            attackVerb: 'axe',
-            buff: { times: { damage: { blunt: 2.2, sharp: 3.2, magic: 1.5 } } },
+            value: 804,
+            attackVerb: 'slice',
+            buff: { times: { damage: { sharp: 3.7, magic: 3.7 } } },
             game: game
         })
     },
@@ -1279,7 +1280,8 @@ const items = {
         }).addAction('play lute', async function (player: Character) {
             this.game.color(blue)
             this.game.print("You lift the beautiful lute to your lips, and unleash a tune...")
-            if (player.attackTarget && player.location?.character('sift')) {
+            const sift = player.location?.characters.find(c => c.key === 'sift' && !c.dead);
+            if (sift) {
                 this.game.print(musicc$(10))
                 this.game.print()
                 this.game.color(magenta)
@@ -1287,7 +1289,7 @@ const items = {
                 await this.game.pause(1)
                 this.game.print("His attack fell!")
                 await this.game.pause(1)
-                player.attackTarget.addBuff(
+                await sift.addBuff(
                     new Buff({
                         name: 'power drain',
                         duration: Math.floor(Math.random() * 3) + 2,
@@ -1482,8 +1484,6 @@ const items = {
             equipment_slot: 'ring',
             game: game,
             buff: { plus: { hp_recharge: 0.10, sp_recharge: 0.10, mp_recharge: 0.10 }, times: { max_hp: 1.5, max_sp: 1.5, healing: 1.5 } }
-        }).on_remove(async function (player) {
-            player.hp = Math.min(player.hp, player.max_hp)
         })
     },
     ring_of_stone(game: GameState) {
@@ -1660,11 +1660,9 @@ const items = {
             }
             this.print(`You peer at ${charName}...`)
             this.print()
-            this.print(` HP: ${target.hp}/${target.max_hp}`)
-            this.print(` Damage:`)
-            for (let damageType in target.base_damage) {
-                const damage = target.base_damage[damageType as DamageTypes]
-                if (damage) this.print(`   ${damageType}: ${damage}`)
+            this.print(` HP: ${Math.ceil(target.hp)}/${Math.ceil(target.max_hp)}`)
+            for (const [type, damage] of Object.entries(target.base_damage)) {
+                if (damage > 0) this.print(` ${caps(type)} damage: ${damage}`)
             }
             this.print()
             const armor = target.getBuff('innate')?.plus?.defense

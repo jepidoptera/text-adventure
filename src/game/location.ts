@@ -94,6 +94,7 @@ class Location extends Container {
         return this;
     }
     removeCharacter(character: Character) {
+        character.game.combatManager.handleCharacterDeparture(character, this);
         this._characters.delete(character);
         return this;
     }
@@ -130,7 +131,7 @@ class Location extends Container {
         this._characters.add(character);
     }
     exit(character: Character, direction?: string) {
-        this._characters.delete(character);
+        this.removeCharacter(character);
     }
     character(name: string = ''): Character | undefined {
         if (!name) return;
@@ -241,7 +242,9 @@ function findPath(start: Location, goal: Location, character?: Character): strin
         // Check all neighbors
         for (const [direction, neighbor] of current.adjacent) {
             if (closedSet.has(neighbor.key)) continue;
-            if (!character?.can_go(direction, current)) continue;
+            // can_go runs asynchronous departure hooks. Only run them on a real move.
+            if (character && neighbor !== start &&
+                neighbor.characters.reduce((sum, c) => sum + c.size, 0) + character.size > (neighbor.size || 5)) continue;
             const tentativeG = currentInfo.g + 1;
             let neighborInfo = openSet.get(neighbor.key);
 

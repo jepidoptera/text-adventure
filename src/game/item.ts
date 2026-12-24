@@ -120,7 +120,7 @@ class Item {
     }
 
     on_acquire(action: (this: Item, character: Character) => Promise<void>) {
-        this._acquire = action.bind(this);
+        this._acquire = action;
         return this;
     }
 
@@ -159,7 +159,7 @@ class Item {
     }
 
     displayName(action: (this: Item) => string) {
-        this._displayName = action.bind(this);
+        this._displayName = action;
         return this;
     }
     async drink(character: Character) {
@@ -188,13 +188,13 @@ class Item {
         return this.attackVerb !== undefined;
     }
     get drinkable() {
-        return this.drink !== undefined;
+        return this._drink !== undefined;
     }
     get edible() {
-        return this.eat !== undefined;
+        return this._eat !== undefined;
     }
     get usable() {
-        return this.use !== undefined;
+        return this._use !== undefined;
     }
     get readable() {
         return this.read !== undefined;
@@ -276,7 +276,9 @@ class Container {
         if (item) {
             const transferQuantity = quantity === 0 ? item.quantity : Math.min(quantity, item.quantity);
             this.remove(item, transferQuantity);
-            container.add(Object.assign(item.copy(), { quantity: transferQuantity }));
+            const moved = Object.assign(item.copy(), { quantity: transferQuantity });
+            container.add(moved);
+            return moved;
         }
     }
 

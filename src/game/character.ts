@@ -40,7 +40,7 @@ class Buff {
     private _onCreate: ((this: Buff) => Promise<void>) | null = null;
     private _onExpire: ((this: Buff) => Promise<void>) | null = null;
     private _onTurn: ((this: Buff) => Promise<void>) | null = null;
-    private _display: ((this: Buff) => string) | null = null;
+    private _display: ((this: Buff, detailed: boolean) => string) | null = null;
     private _onCombine: ((this: Buff, other: Buff) => Buff) | null = null;
     public character!: Character;
     public name: string;
@@ -97,12 +97,12 @@ class Buff {
             this.character.removeBuff(this);
         }
     }
-    onDisplay(action: (this: Buff) => string) {
+    onDisplay(action: (this: Buff, detailed: boolean) => string) {
         this._display = action.bind(this);
         return this;
     }
-    display() {
-        return this._display?.();
+    display(detailed = false) {
+        return this._display?.(detailed);
     }
     onCombine(action: (this: Buff, other: Buff) => Buff) {
         this._onCombine = action.bind(this);
@@ -166,7 +166,7 @@ interface CharacterParams {
     flags?: { [key: string]: any };
     respawn_time?: number;
     respawns?: boolean;
-    respawnLocationKey?: string | number | undefined;
+    respawnLocation?: string | number | undefined;
     lastLocation?: Location;
     persist?: boolean;
     following?: string;
@@ -283,7 +283,7 @@ class Character {
         pacifist = false,
         chase = false,
         respawns = true,
-        respawnLocationKey,
+        respawnLocation,
         flags = {},
         persist = true,
         following = '',
@@ -331,7 +331,7 @@ class Character {
         this.abilities = powers;
         this.respawns = respawns;
         console.log(`${this.name} ${this.respawns ? 'will' : "won't"} respawn.`)
-        this.respawnLocation = respawnLocationKey || this.location?.key;
+        this.respawnLocation = respawnLocation || this.location?.key;
         this.persist = persist;
         this.weaponName = weaponName || 'fist';
         this.attackVerb = weaponType || 'club';
@@ -345,7 +345,8 @@ class Character {
         this.chase = chase;
         this.following = following;
         this.flags = flags;
-        if (buff) { this.addBuff(new Buff({ name: 'innate', plus: { defense: armor }, ...buff })); }
+        if (buff) { this.addBuff(new Buff({ name: 'innate', ...buff })); }
+        if (armor) { this.addBuff(new Buff({ name: 'armor', plus: { defense: armor } })) }
         this.size = size;
         this.actionTiming = Object.keys(timeCost).reduce((acc, key) => { acc[key] = 0; return acc }, {} as Record<string, number>);
         this._onAttack = [
@@ -387,7 +388,7 @@ class Character {
         } else {
             this.buffs[buff.name] = buff;
         }
-        console.log(`power ${this.buffs[buff.name].power}, duration ${this.buffs[buff.name].duration}`)
+        // console.log(`power ${this.buffs[buff.name].power}, duration ${this.buffs[buff.name].duration}`)
     }
 
     removeBuff(buff: string | Buff) {
@@ -396,7 +397,13 @@ class Character {
         delete this.buffs[buff.name];
     }
 
-    getBuff(name: string) {
+    clearBuffs() {
+        for (let buff of Object.values(this.buffs)) {
+            this.removeBuff(buff);
+        }
+    }
+
+    getBuff(name: string): Buff | undefined {
         return this.buffs[name];
     }
 
@@ -484,20 +491,19 @@ class Character {
     }
 
     get fighting(): boolean {
-        if (!this.attackTarget) return false;
-        if (this.actionQueue[0]?.command.startsWith('attack')) return true;
-        return this.location?.characters.some(character => this.attackTarget == character) || false;
+        return this.game.combatManager.isInCombat(this);
     }
 
     findEnemy() {
         if (this.pacifist) return null;
-        // this.enemies = this.enemies.filter(enemy => enemy);
-        if (this.attackTarget) return this.attackTarget;
-        let enemy = this.location?.characters.find(character => this.hasEnemy(character) || this.attackTarget == character) || null;
-        if (!enemy && this.hostile) {
-            enemy = this.location?.characters.find(character => character.alignment !== this.alignment) || null;
-        }
-        return enemy;
+        if (this.hasAttackTarget) return this.attackTarget;
+
+        // Use combat manager to find enemies
+        const enemies = this.game.combatManager.getEnemies(this);
+        if (enemies.length > 0) return enemies[0];
+
+        // Remember grudges between encounters.
+        return this.location?.characters.find(character => !character.dead && this.hasEnemy(character)) ?? null;
     }
 
     hasEnemy(character: Character): boolean {
@@ -516,8 +522,12 @@ class Character {
         if (!this.hasEnemy(character)) this.enemies.push(character.unique_id);
     }
 
+    get hasAttackTarget() {
+        return this.attackTarget != null && this.attackTarget.hp > 0 && this.attackTarget.location == this.location;
+    }
+
     async fight(enemy: Character | null = null) {
-        if (this.dead) return;
+        if (this.dead && enemy != null) return;
         if (this.pacifist) return;
         if (enemy?.pacifist) {
             for (let action of enemy?._onAttack || []) {
@@ -526,25 +536,22 @@ class Character {
             return;
         }
         if (enemy === null) {
-            if (this.attackTarget) {
-                this.removeEnemy(this.attackTarget);
-                console.log(`${this.name} is at peace (fight(null)).`)
-                this.attackTarget = null;
-            }
-            // this.fighting = false;
+            // End combat for this character
+            this.game.combatManager.endCombat(this);
+            console.log(`${this.name} is at peace (fight(null)).`)
             this.offTimer('repel')
             this.offTimer('attack')
             this.remove_action('attack');
             return;
         } else {
-            if (!this.hasEnemy(enemy)) this.addEnemy(enemy);
-            if (enemy.location == this.location) {
+            if (enemy !== this && !enemy.dead && enemy.location == this.location) {
                 console.log(`${this.unique_id} fights ${enemy?.unique_id} at ${this.location?.key}.`)
-                this.attackTarget = enemy;
-                // this.fighting = true;
+                // Use combat manager to initiate combat
+                this.game.combatManager.initiateCombat(this, enemy);
+
                 if (!this.hasTimer('attack')) {
                     console.log(`${this.name} intiates attack against ${enemy.name}.`)
-                    this.action({ command: 'attack', time: 0 });
+                    this.clear_actions();
                     this.onTimer({ command: 'attack', time: 10, repeat: true });
                 }
                 for (let action of enemy?._onAttack || []) {
@@ -648,8 +655,8 @@ class Character {
         if (!location) location = this.location || undefined;
         if (!location) return;
         console.log(`${this.name} gets ${item.name} (quantity ${item.quantity})`);
-        location.transfer(item, this.inventory, quantity ?? item.quantity);
-        if (item.acquire) item.acquire(this);
+        const moved = location.transfer(item, this.inventory, quantity ?? item.quantity);
+        if (moved) await moved.acquire(this);
     }
 
     async dropItem(itemName: string, quantity: number = 1) {
@@ -803,7 +810,15 @@ class Character {
         console.log(`${this.name} dies from ${cause?.name ?? 'no reason'}.`)
         this.actionQueue = [];
         this.reactionQueue = [];
-        await this.fight(null);
+        this.clearBuffs();
+
+        // Handle combat state through combat manager
+        this.game.combatManager.handleCharacterDeath(this);
+
+        if (cause instanceof Character) {
+            // hold a grudge
+            this.addEnemy(cause);
+        }
         if (this.location) {
             for (let item of this.inventory) {
                 // copy items so they will still have the stuff when they respawn
@@ -820,10 +835,13 @@ class Character {
     }
 
     async respawn() {
+        /// respawn at the respawn location
+        /// if, in _onRespawn, this.respawns is set to false, respawn is cancelled.
         if (!this.respawns) return;
         this.actionQueue = [];
         this.reactionQueue = [];
-        await this._onRespawn?.()
+        await this._onRespawn?.();
+        if (!this.respawns) return;
         this.time = 0;
         const location = randomChoice(this.game.find_all_locations(this.respawnLocation?.toString() ?? '0'))
         if (location) {
@@ -947,7 +965,7 @@ class Character {
             case 'idle': this._onIdle = null; break;
             case 'respawn': this._onRespawn = undefined; break;
             case 'fight': this._fightMove = undefined; break;
-            case 'attack': this._onAttack.pop(); break;
+            case 'attack': this._onAttack = []; break;
         }
         return this;
     }
@@ -964,7 +982,7 @@ class Character {
     async encounter(character: Character) {
         if (this.dead) return;
         await this._onEncounter?.(character);
-        if (!this.fighting && this.hasEnemy(character)) {
+        if (!this.hasAttackTarget && this.hasEnemy(character)) {
             await this.fight(character);
         }
     }
@@ -983,11 +1001,6 @@ class Character {
     }
 
     async depart(character: Character, direction: string) {
-        if (this.attackTarget == character) {
-            // this.fighting = false;
-            this.attackTarget = null;
-            console.log(`${this.name} stops fighting ${character.name} because they left the area.`)
-        }
         await this._onDeparture?.(character, direction);
     }
 
@@ -1029,6 +1042,10 @@ class Character {
         this.actionQueue = [];
     }
 
+    clear_timers() {
+        this.reactionQueue = [];
+    }
+
     onTimer({ command, time, repeat = false }: { command: string, time: number, repeat?: boolean }) {
         this.reactionQueue.push({ command, time, repeat: repeat ? time : undefined });
     }
@@ -1040,6 +1057,11 @@ class Character {
         } else {
             this.reactionQueue = [];
         }
+    }
+
+    pauseTimer(command: string, time: number) {
+        const reaction = this.reactionQueue.find(reaction => reaction.command.startsWith(command));
+        if (reaction) reaction.time += time;
     }
 
     hasTimer(command: string) {
@@ -1078,6 +1100,8 @@ class Character {
         }
     }
 
+    interruptRest?(): void;
+
     async attack(
         target: Character | null = null,
         weapon: Item | string | null = null,
@@ -1091,7 +1115,7 @@ class Character {
             if (this.dead) { console.log(`${this.name} is dead.`) }
             return;
         }
-        // console.log(`${this.name} attacks ${target.name} with ${JSON.stringify(damage_potential)}`)
+        target.interruptRest?.();
 
         const weaponName = weapon instanceof Item ? weapon?.name : weapon || this.weaponName;
         const weaponType = (weapon instanceof Item ? weapon.attackVerb : this.attackVerb) || 'club';
@@ -1108,17 +1132,18 @@ class Character {
         }
         console.log(`${this.name} hits ${target.name} (${accuracy} > ${evasion})!`);
 
-        let damage: Partial<{ [key in DamageTypes]: number }> = {}
+        let damage: Partial<{ [key in DamageTypes]: number }> = Object.fromEntries(Object.keys(damage_potential).map(key => [
+            key, Math.max(this.modify_outgoing_damage(damage_potential[key as DamageTypes] ?? 0, key as DamageTypes), 0)
+        ]));
+        console.log(`${this.name} attacks with {${Object.entries(damage).map(([key, value]) => `${key}: ${value}`).join(', ')}}`)
         for (let key of Object.keys(damage_potential)) {
-            if (damage_potential[key as DamageTypes] === 0) continue;
+            if (damage[key as DamageTypes] === 0) continue;
             const damKey = key as DamageTypes;
-            damage[damKey] = highRandom(this.modify_outgoing_damage(damage_potential[damKey] || 0, damKey));
+            damage[damKey] = highRandom(damage[damKey] || 0);
             damage[damKey] = target.modify_incoming_damage(damage[damKey], key as DamageTypes)
             damage[damKey] = damage[damKey] < 0 ? 0 : damage[damKey]
             console.log(`${this.name} does ${damage[damKey]} ${key} damage to ${target.name}`)
         }
-
-        console.log(`${this.name} attacks with {${Object.entries(damage).map(([key, value]) => `${key}: ${value}`).join(', ')}}`)
 
         //Damage total
         let tdam = Object.values(damage).reduce((prev, curr) => prev + curr, 0)
@@ -1160,7 +1185,7 @@ class Character {
 
     async repel(attacker: Character) {
         this.addEnemy(attacker);
-        if (!this.fighting) {
+        if (!this.hasAttackTarget) {
             console.log(`${this.unique_id} fights back against ${attacker.unique_id}!`)
             await this.fight(attacker);
         }
@@ -1169,11 +1194,14 @@ class Character {
     async idle() {
         this.time = 0;
         await this._onIdle?.();
-        if (!this.attackTarget) {
+        if (!this.hasAttackTarget) {
             let enemy = this.findEnemy();
             if (enemy) {
                 console.log(`${this.name} picks a fight with ${enemy.name}.`)
                 await this.fight(enemy);
+            } else {
+                this.offTimer('attack');
+                this.offTimer('repel');
             }
         }
     }
@@ -1183,7 +1211,7 @@ class Character {
             const next_action = this.actionQueue.shift();
             if (next_action) await this.execute(next_action);
         } else {
-            this.idle();
+            await this.idle();
         }
     }
 
@@ -1231,7 +1259,10 @@ class Character {
             saveObject['enemies'] = this.enemies;
         }
         if (Object.keys(this.items).length > 0) {
-            saveObject['items'] = this.items.filter(item => item).map(item => item.save());
+            // JSON turns Infinity into null. Keep unlimited merchant stock explicit.
+            saveObject['items'] = this.items.filter(item => item).map(item =>
+                item.quantity === Infinity ? { ...item.save(), quantity: 'unlimited' } : item.save()
+            );
         }
         if (Object.keys(this.flags).length > 0) {
             saveObject['flags'] = this.flags;

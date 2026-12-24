@@ -1,0 +1,160 @@
+import { A2D } from '../scenarios/A2D/game.js';
+import { Player } from '../scenarios/A2D/player.js';
+import { Character } from '../game/character.js';
+
+const stop = new Error('next prompt');
+async function setup() {
+    const load = jest.fn();
+    const game = new A2D({ send() {} } as any, async () => {}, load);
+    await game.loadScenario({ locations: { 1: { name: 'camp', adjacent: {} } }, flags: {} });
+    const input = jest.fn().mockRejectedValue(stop);
+    game.input = input;
+    const player = game.player = new Player('tester', 'spellcaster', game);
+    player.flags.assistant = false;
+    player.healed = true;
+    const room = game.find_location('1')!;
+    player.location = room;
+    room.addCharacter(player);
+    const npc = new Character({ key: 'watcher', name: 'watcher', game });
+    npc.location = room;
+    room.addCharacter(npc);
+    return { game, player, npc, input, load };
+}
+
+beforeEach(() => { jest.useFakeTimers(); });
+afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
+
+test('only an explicit quit returns to the title without death or recovery', async () => {
+    const { game, player, input } = await setup();
+    player.hp = 7;
+    player.healed = false;
+    const start = jest.spyOn(game, 'start').mockResolvedValue();
+    input.mockResolvedValueOnce(' QUIT ');
+    await game.main();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(player.hp).toBe(7);
+    expect(player.dead).toBe(false);
+});
+
+test('load hands the next prompt to the restored player and abandons the old round', async () => {
+    const { game, player, npc, input, load } = await setup();
+    const oldTurn = jest.spyOn(npc, 'turn');
+    const saved = { ...player.save(), hp: 7, sp: 3 };
+    load.mockResolvedValue({ locations: { 2: { name: 'refuge', adjacent: {}, characters: [saved] } }, flags: {} });
+    input.mockResolvedValueOnce('load').mockResolvedValueOnce('tester').mockResolvedValueOnce('hp');
+    const hp = jest.spyOn(Player.prototype, 'checkHP');
+    await expect(game.main()).rejects.toBe(stop);
+    expect(game.player).not.toBe(player);
+    expect(game.player.location?.name).toBe('refuge');
+    expect(game.player.hp).toBe(7);
+    expect(game.player.sp).toBe(3);
+    expect(hp.mock.instances).toContain(game.player);
+    expect(oldTurn).not.toHaveBeenCalled();
+});
+
+test('failed load keeps the current slot', async () => {
+    const { game, player, load } = await setup();
+    game.saveName = 'tester';
+    load.mockResolvedValue(null);
+    expect(await game.load('missing')).toBe(false);
+    expect(game.player).toBe(player);
+    expect(game.saveName).toBe('tester');
+});
+
+test.each(['use', 'eat', 'drink'] as const)('%s cannot destroy the music box', async verb => {
+    const { player } = await setup();
+    player.giveItem('music_box');
+    const log = player.print = jest.fn();
+    await player.consume('music box', verb);
+    expect(player.itemCount('music box')).toBe(1);
+    expect(log).toHaveBeenCalledWith("You can't " + verb + " that.");
+});
+
+test('using the earth potion in the wrong room preserves it', async () => {
+    const { player } = await setup();
+    player.giveItem('earth potion');
+    await player.consume('earth potion', 'use');
+    expect(player.itemCount('earth potion')).toBe(1);
+});
+
+test('melee opens combat and repeated attacks give the defender turns', async () => {
+    const { game, player, npc, input } = await setup();
+    const swing = jest.spyOn(player, 'attack').mockResolvedValue(undefined);
+    const reply = jest.spyOn(npc, 'attack').mockResolvedValue(undefined);
+    input.mockResolvedValueOnce('attack watcher').mockResolvedValueOnce('attack').mockResolvedValueOnce('attack');
+    await expect(game.main()).rejects.toBe(stop);
+    expect(player.fighting).toBe(true);
+    expect(player.attackTarget).toBe(npc);
+    expect(npc.attackTarget).toBe(player);
+    expect(reply.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(swing).toHaveBeenCalledTimes(3);
+});
+
+
+test('mirror and player each swing once before input, with distinct narration', async () => {
+    const { game, player, input } = await setup();
+    const child = game.addCharacter({ key: 'peasant_child', location: player.location! })!;
+    child.getKey = jest.fn().mockResolvedValue('n');
+    const attacks = jest.spyOn(Character.prototype, 'attack').mockResolvedValue(undefined);
+    input.mockResolvedValueOnce('attack peasant child');
+    await expect(game.main()).rejects.toBe(stop);
+    const mirror = player.attackTarget!;
+    expect(attacks).toHaveBeenCalledTimes(2);
+    expect(attacks.mock.instances[0]).toBe(mirror);
+    expect(attacks.mock.calls[0][0]).toBe(player);
+    expect(attacks.mock.instances[1]).toBe(player);
+    expect(attacks.mock.calls[1][0]).toBe(mirror);
+    expect(mirror.describeAttack(player, 'longsword', 'slice', -1)).toContain('Evil tester misses you with longsword!');
+    expect(player.describeAttack(mirror, 'longsword', 'slice', -1)).toContain('You miss evil you with longsword!');
+    expect(player.describeAttack(mirror, 'spell', 'magic', mirror.max_hp)).toContain('Evil you is snuffed out');
+    expect(player.pronouns.object).toBe('you');
+});
+
+test('combat names the pet targeted by claws, magic and bat screeches', async () => {
+    const { game, player } = await setup();
+    const dog = game.addCharacter({ key: 'attack dog', name: 'Flint', location: player.location! })!;
+    await player.addPet(dog);
+    dog.pacifist = false;
+    const sift = game.addCharacter({ key: 'sift', location: player.location! })!;
+    dog.addEnemy(sift);
+    expect(sift.describeAttack(dog, 'claws', 'slice', 9)).toContain('slashes Flint with claws');
+    expect(sift.describeAttack(dog, 'claws', 'slice', -1)).toContain('misses Flint');
+    expect(sift.describeAttack(dog, 'bolt', 'magic', 5)).toContain('Flint is knocked back');
+    const bat = game.addCharacter({ key: 'mutant_bat', location: player.location! })!;
+    expect(bat.describeAttack(dog, 'screech', 'sonic', 5)).toContain("Flint's ears");
+    expect(bat.describeAttack(dog, 'screech', 'sonic', 0)).toContain('no effect on Flint');
+    expect(sift.describeAttack(player, 'claws', 'slice', -1)).toContain('misses you');
+});
+
+test('group attacks name the player, pets and boss without numbering identical bats', async () => {
+    const { game, player } = await setup();
+    const wolf = game.addCharacter({ key: 'vicious wolf', name: 'Briar', location: player.location! })!;
+    await player.addPet(wolf);
+    const sift = game.addCharacter({ key: 'sift', location: player.location! })!;
+    const bat = () => game.addCharacter({ key: 'mutant_bat', location: player.location! })!;
+    const a = bat(), b = bat();
+    await player.fight(sift);
+    expect(sift.describeAttack(wolf, 'claws', 'slice', 21)).toContain('Sift slashes Briar');
+    expect(wolf.describeAttack(sift, 'teeth', 'bite', -1)).toContain('Briar misses Sift');
+    expect(player.describeAttack(sift, 'longsword', 'slice', -1)).toContain('You miss Sift');
+    expect(a.describeAttack(wolf, 'screech', 'sonic', 2)).toContain("Mutant bat's screech irritates Briar");
+    expect(b.describeAttack(player, 'screech', 'sonic', 0)).toContain("Mutant bat's screech has no effect on you");
+    expect(sift.describeAttack(wolf, 'lightning bolt', 'electric', 12)).toContain("Sift's lightning bolt hits Briar!");
+});
+
+test.each(['bat', 'none', 'absent'])('lute drains only Sift with target case %s', async mode => {
+    const { game, player } = await setup();
+    jest.spyOn(game, 'pause').mockResolvedValue(undefined);
+    const bat = game.addCharacter({ key: 'mutant_bat', location: player.location! })!;
+    const sift = mode === 'absent' ? null : game.addCharacter({ key: 'sift', location: player.location! })!;
+    const target = mode === 'none' ? null : bat;
+    player.attackTarget = target;
+    player.giveItem('lute_de_lumonate');
+    await player.execute({ command: 'play lute', time: 10 });
+    expect(player.attackTarget).toBe(target);
+    expect(bat.buffs['power drain']).toBeUndefined();
+    if (sift) {
+        expect(sift.buffs['power drain']).toBeDefined();
+        expect(sift.modify_outgoing_damage(100, 'sharp')).toBeCloseTo(40);
+    }
+});
