@@ -5,7 +5,29 @@ const cols = 80; // Number of columns in the grid
 let currentColor = { fg: 'black', bg: 'lightgray' };
 let cursor = { x: 0, y: 0 };
 let screenBuffer = Array.from({ length: rows }, () => Array(cols).fill({ char: ' ', fg: currentColor.fg, bg: currentColor.bg }));
-let lineHistory = [];
+const lineHistory = [];
+let offset = 0;
+function scrollByLines(delta) {
+    offset = Math.max(0, Math.min(lineHistory.length, offset + delta));
+    displayElement.classList.toggle('scrollback-mode', offset > 0);
+    renderScreen();
+}
+
+document.getElementById('older').onclick = () => scrollByLines(rows - 1);
+document.getElementById('newer').onclick = () => scrollByLines(1 - rows);
+document.getElementById('live').onclick = () => scrollByLines(-offset);
+displayElement.addEventListener('wheel', event => {
+    if (event.ctrlKey) return;
+    event.preventDefault();
+    scrollByLines(-Math.sign(event.deltaY) * 3);
+}, { passive: false });
+
+function fitScreen() {
+    document.getElementById('game-container').style.zoom =
+        Math.min(1.5, window.innerWidth / 800, window.innerHeight / 600);
+}
+window.addEventListener('resize', fitScreen);
+fitScreen();
 let continueLine = false;
 let commandMode = 'input';
 let socket;
@@ -13,13 +35,28 @@ let gameID;
 let keepAliveInterval;
 let inputBuffer = [];
 let keyCallbacks = [];
-let token = localStorage.getItem('gameToken') || null;
+const isA3 = new URLSearchParams(location.search).get('scenario')?.toUpperCase() === 'A3';
+if (isA3) document.title = 'Adventure 3 Delux';
+const tokenKey = isA3 ? 'a3Token' : 'gameToken';
+let token = localStorage.getItem(tokenKey) || null;
 let currentSessionID = null;
 let activeBlinkIntervals = [];
 
 // Set up the single global event listener
 function initializeInputHandler() {
     document.addEventListener('keydown', (event) => {
+        if (event.key === 'PageUp' || event.key === 'PageDown') {
+            event.preventDefault();
+            scrollByLines(event.key === 'PageUp' ? rows - 1 : 1 - rows);
+            return;
+        }
+        if (offset) {
+            if (event.key === 'Escape' || event.key.startsWith('Arrow')) {
+                event.preventDefault();
+                scrollByLines(event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : -offset);
+            }
+            return;
+        }
         if (keyCallbacks.length > 0) {
             // If there are waiting callbacks, resolve the next one
             const nextCallback = keyCallbacks.shift();
@@ -29,12 +66,7 @@ function initializeInputHandler() {
             inputBuffer.push(event.key);
         }
     });
-    window.addEventListener('beforeunload', (event) => {
-        // Send a message to the server indicating a refresh/close
-        if (socket && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: 'reset' }));
-        }
-    })
+
 }
 
 // Central function for getting the next keystroke
@@ -79,7 +111,10 @@ function initializeDisplay() {
 // Function to update only changed cells
 function renderScreen() {
     const spans = displayElement.getElementsByTagName('span');
-    screenBuffer.forEach((row, y) => {
+    const start = lineHistory.length - offset;
+    const visible = offset ? lineHistory.slice(start, start + rows)
+        .concat(screenBuffer.slice(0, Math.max(0, rows - offset))) : screenBuffer;
+    visible.forEach((row, y) => {
         row.forEach((cell, x) => {
             const index = y * cols + x;
             const span = spans[index];
@@ -110,7 +145,9 @@ function locate(x, y) {
 function quote(text = '', extend = false) {
     function lineFeed() {
         // Scroll the buffer up
-        screenBuffer.shift();
+        lineHistory.push(screenBuffer.shift());
+        if (lineHistory.length > 1000) lineHistory.shift();
+        if (offset) offset = Math.min(lineHistory.length, offset + 1);
         screenBuffer.push(Array(cols).fill(null).map(() => { return { char: ' ', fg: currentColor.fg, bg: currentColor.bg } }));
         cursor.y = rows - 1;
     }
@@ -295,6 +332,9 @@ async function optionBox(
 }
 
 function clear() {
+    lineHistory.length = 0;
+    offset = 0;
+    displayElement.classList.remove('scrollback-mode');
     screenBuffer = Array.from(
         { length: rows },
         () => Array(cols).fill(null).map(() => { return { char: ' ', fg: currentColor.fg, bg: currentColor.bg } })
@@ -304,7 +344,7 @@ function clear() {
 }
 
 async function processResponse(batch) {
-    for (line of batch) {
+    for (const line of batch) {
         console.log(line);
 
         // Check if the command is input-related and has a sessionID
@@ -313,6 +353,18 @@ async function processResponse(batch) {
         }
 
         switch (line.command) {
+            case 'a3map': {
+                document.getElementById('a3-map')?.remove();
+                if (line.visible) {
+                    const map = new Image();
+                    map.id = 'a3-map';
+                    map.alt = 'Adventure 3 map. Press any key to close.';
+                    map.src = 'a3-map.gif';
+                    map.style.cssText = 'position:fixed;inset:0;margin:auto;max-width:100%;max-height:92%;z-index:1001;image-rendering:pixelated';
+                    document.body.appendChild(map);
+                }
+                break;
+            }
             case 'locate':
                 locate(line.x, line.y);
                 break;
@@ -361,11 +413,11 @@ function handleReconnection() {
 }
 
 function initializeWebSocket() {
-    const socketUrl = window.location.hostname === 'localhost'
-        ? 'ws://localhost:3000'
-        : `wss://${window.location.hostname}`;
+    const socketUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
 
-    socket = new WebSocket(socketUrl);
+    const connection = new WebSocket(socketUrl + (isA3 ? '/a3' : ''));
+    socket = connection;
+    let lastReply = Date.now();
 
     socket.onopen = function () {
         console.log('Connected to WebSocket server');
@@ -383,18 +435,28 @@ function initializeWebSocket() {
 
         // Start keepalive pings
         keepAliveInterval = setInterval(() => {
+            if (Date.now() - lastReply > 90000) {
+                // A sleeping machine can leave a half-open socket behind.
+                clearInterval(keepAliveInterval);
+                connection.onclose = connection.onmessage = null;
+                connection.close();
+                initializeWebSocket();
+                return;
+            }
             sendCommand({ type: 'keepalive' });
         }, 30000);
     };
 
     socket.onmessage = async function (event) {
+        lastReply = Date.now();
         const response = JSON.parse(event.data);
+        if (response.type === 'keepalive') return;
 
         if (response.type === 'token') {
             // Server sent a new token; store it in localStorage
             token = response.token;
-            localStorage.setItem('gameToken', token);
-            console.log('Received token from server:', token);
+            localStorage.setItem(tokenKey, token);
+
         } else if (Array.isArray(response)) {
             // Server sent cached output for reconnection
             console.log('Processing cached output...');
@@ -405,9 +467,10 @@ function initializeWebSocket() {
         }
     };
 
-    socket.onclose = function () {
+    socket.onclose = function (event) {
         console.log('Disconnected from WebSocket server');
         clearInterval(keepAliveInterval);
+        if (event.code === 4001) return;
         // Attempt to reconnect after a delay
         setTimeout(initializeWebSocket, 5000);
     };

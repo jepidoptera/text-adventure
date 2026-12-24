@@ -49,3 +49,31 @@ span {
     margin-right: -1px;
     margin-bottom: -1px;
 }
+
+#display.scrollback-mode {
+    opacity: 0.9;
+}
+
+#scrollback-controls {
+    position: fixed;
+    bottom: 10px;
+    left: 10px;
+    background: rgba(0, 0, 0, 0.7);
+    padding: 5px;
+    border-radius: 5px;
+    display: none;
+    z-index: 1000;
+}
+
+#display.scrollback-mode+#scrollback-controls {
+    display: block;
+}
+
+#scrollback-controls button {
+    background: #333;
+    color: white;
+    border: 1px solid #666;
+    margin: 0 5px;
+    padding: 3px 8px;
+    cursor: pointer;
+}

@@ -10,7 +10,12 @@
 
 <body>
     <div id="game-container">
-        <div id="display"></div>
+        <div id="display" title="Page Up or scroll to review previous lines"></div>
+        <nav id="scrollback-controls" aria-label="Scrollback">
+            <button id="older">Page Up</button>
+            <button id="newer">Page Down</button>
+            <button id="live">Live (Esc)</button>
+        </nav>
     </div>
     <script src="qbengine.js"></script>
 </body>
