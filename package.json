@@ -5,7 +5,9 @@
     "main": "server.ts",
     "type": "module",
     "scripts": {
-        "test": "src/tests/test.js",
+        "test": "jest",
+        "test:watch": "jest --watch",
+        "test:coverage": "jest --coverage",
         "start": "node --loader ts-node/esm src/server.ts",
         "start:dev": "nodemon --exec ts-node server.ts"
     },
@@ -13,16 +15,16 @@
     "license": "ISC",
     "dependencies": {
         "body-parser": "^1.20.3",
-        "express": "^4.21.0",
-        "ws": "^8.18.0",
         "dotenv": "^16.4.5",
+        "express": "^4.21.0",
         "mongodb": "^6.9.0",
         "ts-node": "^10.9.2",
-        "typescript": "^5.6.3"
+        "typescript": "^5.6.3",
+        "ws": "^8.18.0"
     },
     "devDependencies": {
         "@types/express": "^5.0.0",
-        "@types/jest": "^29.5.13",
+        "@types/jest": "^29.5.14",
         "@types/node": "^22.7.4",
         "@types/ws": "^8.5.12",
         "@typescript-eslint/eslint-plugin": "^8.8.1",

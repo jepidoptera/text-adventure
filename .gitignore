@@ -1,2 +1,6 @@
 node_modules/
 .env
+/saves/*.json
+/saves/*.tmp
+/saves/A3/
+/.claude/settings.local.json
