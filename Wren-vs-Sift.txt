@@ -1,0 +1,168 @@
+WREN VS. SIFT   |   The Ring of Dreams
+Partial transcript from the winning run
+
+> marks commands. [...] marks missing or omitted output.
+Section headings and bracketed action notes are editorial.
+
+PREPARATION
+
+Enter the name of your character to load: wren
+Loading now...
+Cave
+You can go: east, south
+[...]
+> wear ring of nature
+> rest
+> rest
+> rest
+> cast shield
+> rest
+> e
+[...]
+-- healing --
+You nick him with longsword, drawing blood.
+[ HP:  154/195  SP: 69/71  BP: 110/110 ]
+
+THE FIRST CAST
+
+> play lute
+You lift the beautiful lute to your lips, and unleash a tune...
+♫♫♫♫♫♫♫♫♫♫
+Sift falters, entranced by the music.
+[...]
+> cast powermaxout
+[...]
+Flint grazes Sift with teeth, doing little to no damage.
+Gale grazes Sift with talons, doing little to no damage.
+You gather your energy, feeling the magic strobe in your fingertips...
+[...]
+Briar grazes Sift with teeth, doing little to no damage.
+Flint grazes Sift with teeth, doing little to no damage.
+Gale grazes Sift with talons, doing little to no damage.
+A booming wave of ULTIMATE POWER rolls towards Sift.
+Sift staggers under the force.
+Sift cuts you with claws, making a deep gash.
+Sift recalls a dream where he was invulnerable.
+-- defenses raised --
+You graze Sift with longsword, doing little to no damage.
+Briar misses Sift with teeth!
+Flint misses Sift with teeth!
+Gale misses Sift with talons!
+[ HP:  132/195  SP: 67/71  BP: 0/110 ]
+
+> drink keg of wine
+[...]
+You miss Sift with longsword!
+keg of wine was consumed.
+Briar misses Sift with teeth!
+Flint misses Sift with teeth!
+[ HP:  99/195  SP: 66/71  BP: 40/110 ]
+
+> drink keg of wine
+[...]
+Mutant bat's high pitched screech irritates you, making you wince.
+Briar grazes Sift with teeth, doing little to no damage.
+[ HP:  92/195  SP: 65/71  BP: 80/110 ]
+
+> drink mega healing potion
+Sift scratches you with claws, inflicting a minor wound.
+A lightning storm is the dream as Sift tears around in his trance.
+[...]
+Briar misses Sift with teeth!
+Mutant bat's high pitched screech irritates you, making you wince.
+[ HP:  172/195  SP: 64/71  BP: 80/110 ]
+
+THE SECOND CAST
+
+> play lute
+You lift the beautiful lute to your lips, and unleash a tune...
+♫♫♫♫♫♫♫♫♫♫
+Sift falters, entranced by the music.
+[...]
+> cast powermaxout
+[...]
+Sift misses Briar with claws!
+Briar grazes Sift with teeth, doing little to no damage.
+You gather your energy, feeling the magic strobe in your fingertips...
+[...]
+Sift shakes off the trance of the lute.
+Sift remembers a dream where he was aided by bats.
+[...]
+Briar misses Sift with teeth!
+Sift grazes you with claws, doing little to no damage.
+Sift recalls a dream where he was invulnerable.
+[...]
+Briar misses Sift with teeth!
+[...]
+Mutant bat's high pitched screech irritates you, making you wince.
+A booming wave of ULTIMATE POWER rolls towards Sift.
+Sift staggers under the force.
+Mutant bat staggers under the force.
+[ HP:  131/195  SP: 63/71  BP: 0/110 ]
+You defeat Sift!
+Sift drops ring of dreams
+you gain 200 gold.
+you gain 3456 exp.
+4 Mutant bats continue the attack!
+You hew mutant bat with longsword, severing limbs.
+[ HP:  131/195  SP: 63/71  BP: 0/110 ]
+You defeat mutant bat!
+you gain 78 exp.
+[...]
+Briar misses mutant bat with teeth!
+[ HP:  131/195  SP: 62/71  BP: 0/110 ]
+
+THE RING AND THE RETREAT
+
+> get ring of dreams
+Got ring of dreams.
+Assistant -- Type "wear ring of dreams" to equip it.
+[...]
+Briar misses mutant bat with teeth!
+Mutant bat's high pitched screech stings Briar, making it grit its teeth.
+[ HP:  114/195  SP: 61/71  BP: 0/110 ]
+
+> drink keg of wine
+[...]
+You impale mutant bat with longsword, making vital fluids gush.
+[ HP:  97/195  SP: 61/71  BP: 0/110 ]
+You defeat mutant bat!
+you gain 78 exp.
+[...]
+[Repeated melee attacks]
+[...]
+Briar chomps mutant bat with teeth, taking a chunk from his side.
+You miss him with longsword!
+[ HP:  56/195  SP: 55/71  BP: 40/110 ]
+
+> drink mega healing potion
+[...]
+mega healing potion was consumed.
+Mutant bat's high pitched screech stings you, making you grit your teeth.
+[ HP:  143/195  SP: 54/71  BP: 40/110 ]
+[...]
+[Four casts of fire]
+[...]
+Mutant bat slays Briar!
+A jet of flame shoots towards mutant bat.
+Magic fire misses mutant bat.
+[ HP:  130/195  SP: 54/71  BP: 4/110 ]
+[...]
+[Six more melee turns]
+[...]
+You miss him with longsword!
+Mutant bat's high pitched screech irritates you, making you wince.
+[ HP:  96/195  SP: 48/71  BP: 4/110 ]
+
+> w
+Cave
+You can go: east, south
+[...]
+> pets
+You have no pets.
+> hp
+[ HP:  184/195  SP: 41/41  BP: 85/110 ]
+[...]
+EXP: 5079
+> save
+Game saved.

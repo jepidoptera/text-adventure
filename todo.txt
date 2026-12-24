@@ -40,8 +40,11 @@ X revamp timing system (each action takes a specific amount of time, pop next ac
 / battle royal vs orcs ... If Arach lives, he'll tell the player how to get to the void. If Arach dies, then Ieadon saunters back into town.
 / spells (trance, transport and vanish)
 / strictly separate code files from content files
+  block flee directions more accurately
   battle royal vs humans
   two-handed weapons
   list of existing (player) character names, enforce uniqueness
   enhance storyline around Cat Woman
   scroll over output on client side
+  add game audio, including distinct melodies for Mino's Name That Tune and the lute. Keep the colored notes for silent play.
+X rest for 10 turns to recover outside combat unless attacked
