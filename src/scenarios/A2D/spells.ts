@@ -89,7 +89,7 @@ const spells: Record<string, SpellAction> = {
             return;
         }
         this.mp -= magicCost;
-        this.addBuff(getBuff('shield')({
+        await this.addBuff(getBuff('shield')({
             power: power,
             duration: duration
         }));
@@ -100,27 +100,21 @@ const spells: Record<string, SpellAction> = {
             if (this.isPlayer) this.game.print("You don't know that spell.");
             return;
         }
-        let magicCost = 10
-        let power = 6 + (this.abilities['bloodlust'] ** spellPower) * this.magic_level / 5
-        let duration = (3 + this.abilities['bloodlust']) * 10
-        let maxCost = 6 + this.abilities['bloodlust'] * 2
-        if (this.mp < maxCost) {
-            power *= this.mp / maxCost
-            duration = Math.floor(duration * this.mp / maxCost)
-            if (this.flags.assistant && this.max_mp < maxCost) {
-                this.game.print("<magenta>Assistant -- You don't have enough magic to cast bloodlust at full power.")
-            }
-            magicCost = this.mp;
-        } else magicCost = maxCost
-        if (this.mp < magicCost) {
+        const rank = this.abilities['bloodlust'];
+        const maxCost = 6 + rank * 2;
+        const magicCost = Math.min(this.mp, maxCost);
+        const power = (6 + rank ** spellPower * this.magic_level / 5) * (magicCost / maxCost);
+        const duration = Math.floor((3 + rank) * 10 * magicCost / maxCost);
+        const existing = this.getBuff('bloodlust');
+        if (duration <= 0 || (existing && (power < existing.power || duration < existing.duration))) {
             if (this.isPlayer) this.game.print("You are too bored!");
             return;
         }
+        if (magicCost < maxCost && this.flags.assistant && this.max_mp < maxCost) {
+            this.game.print("<magenta>Assistant -- You don't have enough magic to cast bloodlust at full power.")
+        }
         this.mp -= magicCost;
-        this.addBuff(getBuff('bloodlust')({
-            power: power,
-            duration: duration
-        }));
+        await this.addBuff(getBuff('bloodlust')({ power, duration }));
         if (this.isPlayer) this.game.print("You chant a few words and you feel the bloodlust seeping into your veins.")
     }
 }

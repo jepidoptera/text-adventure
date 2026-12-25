@@ -580,7 +580,7 @@ class Player extends A2dCharacter {
     }
 
     get max_carry() {
-        return this.strength * 2
+        return this.max_sp / 2
     }
 
     autoheal() {
@@ -1030,7 +1030,7 @@ class Player extends A2dCharacter {
             await nextLine();
         }
         this.color(gray)
-        this.print(`Total Object Weight: ${this.inventoryWeight}/${this.max_carry}`)
+        this.print(`Total Object Weight: ${this.inventoryWeight}/${Math.round(this.max_carry * 1000) / 1000}`)
         await nextLine();
         this.color(green, white)
         this.print("<><><><><><><><><><><><><><><><><><><><><><><><><><><><><><><>", 1)
@@ -1134,6 +1134,7 @@ class Player extends A2dCharacter {
     }
 
     async removeItem(itemName: string | Item | undefined, quantity: number = 1) {
+        if (!(quantity > 0)) return;
         /**
         * Removes an item from the player's inventory or equipment.
         * @param {string | Item} itemName - The name of the item to remove.
@@ -1374,14 +1375,17 @@ class Player extends A2dCharacter {
 
     async drop(itemName: string) {
         this.color(black)
-        const item = this.item(itemName);
-        if (!item) {
+        const counted = itemName.trim().match(/^(\d+)\s+(.+)$/);
+        const quantity = counted ? Number(counted[1]) : 1;
+        const name = counted ? counted[2] : itemName;
+        const item = this.inventory.item(name) ?? (counted ? this.inventory.item(singular(name)) : undefined);
+        if (!item || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > item.quantity) {
             this.print("You don't have that.")
+            return;
         }
-        else {
-            this.dropItem(item.name);
-            this.print(`Dropped ${item.name}`)
-        }
+        const display = quantity === 1 ? item.name : Object.assign(item.copy(), { quantity }).display;
+        await this.dropItem(item.name, quantity);
+        this.print(`Dropped ${display}`)
     }
 
     async get(itemName: string) {

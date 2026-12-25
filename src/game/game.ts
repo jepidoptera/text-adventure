@@ -11,6 +11,27 @@ abstract class GameState {
     private wss?: WebSocket;
     flags: { [key: string]: any } = {};
     private _locations: Map<string | number, Location> = new Map();
+    private assignedIds = new Set<string>();
+    private reservedIds = new Set<string>();
+    private nextNpcId = new Map<string, number>();
+
+    private allocateNpcId(key: string, saved?: string) {
+        let id = saved;
+        if (id?.startsWith(key + '_')) {
+            const suffix = Number(id.slice(key.length + 1));
+            if (Number.isSafeInteger(suffix) && suffix >= (this.nextNpcId.get(key) ?? 0)) {
+                this.nextNpcId.set(key, suffix + 1);
+            }
+        }
+        if (!id || this.assignedIds.has(id)) {
+            let next = this.nextNpcId.get(key) ?? 0;
+            do { id = `${key}_${next++}`; }
+            while (this.assignedIds.has(id) || this.reservedIds.has(id));
+            this.nextNpcId.set(key, next);
+        }
+        this.assignedIds.add(id);
+        return id;
+    }
     private batchCommands: { [key: string]: string | number | undefined }[] = [];
     on_input: ((input: string) => void) | null = null;
     _save: (saveName: string, gameState: object) => Promise<void>;
@@ -293,6 +314,7 @@ abstract class GameState {
 
     async loadScenario(
         scenario: {
+            nextNpcId?: Record<string, number>,
             locations: {
                 [key: string | number]: {
                     name: string,
@@ -313,6 +335,8 @@ abstract class GameState {
                         quantity?: number
                     }[],
                     characters?: {
+                        unique_id?: string,
+                        pets?: { unique_id?: string }[],
                         key?: string,
                         name?: string,
                         respawn?: boolean,
@@ -335,6 +359,18 @@ abstract class GameState {
     ) {
         console.log('loading scenario');
         this.locations.clear();
+        this.assignedIds.clear();
+        this.reservedIds.clear();
+        this.nextNpcId = new Map(Object.entries(scenario.nextNpcId ?? {}));
+        // Reserve later saves before repairing an earlier duplicate.
+        for (const room of Object.values(scenario.locations)) {
+            for (const npc of room.characters ?? []) {
+                if (npc.unique_id) this.reservedIds.add(npc.unique_id);
+                for (const pet of npc.pets ?? []) {
+                    if (pet.unique_id) this.reservedIds.add(pet.unique_id);
+                }
+            }
+        }
         this.combatManager = new CombatManager(this);
         for (let [key, location] of Object.entries(scenario.locations)) {
             this._locations.set(key.toString(), new Location({
@@ -381,12 +417,12 @@ abstract class GameState {
                 const newLandmark = this.addLandmark(landmark.name, location, Array.isArray(landmark.text) ? landmark.text?.join('\n') : landmark.text);
                 if (newLandmark) {
                     for (let item of landmark.items || []) {
-                        this.addItem({ name: item.key || item.name || '', quantity: item.quantity || 1, container: newLandmark.contents });
+                        this.addItem({ name: item.key || item.name || '', quantity: item.quantity ?? 1, container: newLandmark.contents });
                     }
                 }
             }
             for (let item of temp.items || []) {
-                this.addItem({ name: item.key || item.name || '', quantity: item.quantity || 1, container: location });
+                this.addItem({ name: item.key || item.name || '', quantity: item.quantity ?? 1, container: location });
             }
         }
         for (const flag of Object.keys(scenario.flags)) {
@@ -396,7 +432,9 @@ abstract class GameState {
 
     find_character(name: string) {
         name = name.toLowerCase();
-        const character = this.characters.find(character => character.key.toLowerCase() == name || character.name.toLowerCase() == name || character.unique_id == name) || null;
+        const roster = this.characters;
+        const character = roster.find(c => c.unique_id.toLowerCase() === name)
+            ?? roster.find(c => c.key.toLowerCase() === name || c.name.toLowerCase() === name) ?? null;
         if (!character) {
             console.log(`could not find character ${name}`);
         }
@@ -479,14 +517,7 @@ abstract class GameState {
         if (alignment) { passedAttributes['alignment'] = alignment }
         if (hostile) { passedAttributes['hostile'] = hostile }
         if (name) { passedAttributes['name'] = name }
-        if (!unique_id) {
-            const clones = this.characters.filter(char => char.key == key)
-            unique_id = `${key.toString()}_` + Array(clones.length + 1)
-                .fill(0).map((_, i) => i)
-                .find(i => !clones.some(char => char.unique_id == `${key.toString()}_${i.toString()}`))!
-                .toString();
-        }
-        passedAttributes['unique_id'] = unique_id;
+        passedAttributes['unique_id'] = this.allocateNpcId(key.toString(), unique_id);
         Object.assign(newCharacter, passedAttributes);
         if (respawns !== undefined) newCharacter.respawns = respawns;
         newCharacter.key = key.toString();
@@ -626,6 +657,7 @@ abstract class GameState {
             container?: Container
         }
     ) {
+        if (!(quantity > 0)) return;
         if (!Object.keys(this.itemTemplates).includes(name.toString())) {
             console.log('invalid item name', name);
             return;
@@ -748,6 +780,7 @@ abstract class GameState {
     async save(): Promise<void> {
 
         const gameStateObj: any = {
+            nextNpcId: Object.fromEntries(this.nextNpcId),
             locations: {},
             flags: this.flags
         };

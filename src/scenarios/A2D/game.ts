@@ -6,7 +6,7 @@ import { items } from "./items.js"
 import { landmarks } from "./landmarks.js"
 import { locationTemplates, scenario } from "./map.js"
 import { Player } from "./player.js"
-import { characters } from "./characters.js"
+import { characters, clearEmissaryRoute } from "./characters.js"
 import { BuffNames, getBuff, buffs } from "./buffs.js"
 import { black, blue, green, cyan, red, magenta, orange, darkwhite, gray, brightblue, brightgreen, brightcyan, brightred, brightmagenta, yellow, white, qbColors, colorDict } from "../../game/colors.js"
 
@@ -239,6 +239,7 @@ class A2D extends GameState {
             return false;
         }
         await this.loadScenario(gamestate)
+        await clearEmissaryRoute(this)
         console.log('loaded scenario')
         this.player = new Player('', '', this);
         await this.player.load(this.playerData);

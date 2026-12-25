@@ -233,6 +233,7 @@ class Container {
     }
 
     add(item: Item, quantity: number = item.quantity): void {
+        if (!(quantity > 0)) return;
         const existingItem = this.item(item.name);
         if (existingItem) {
             existingItem.quantity += quantity;
@@ -242,20 +243,13 @@ class Container {
         }
     }
 
-    remove(itemToRemove: Item | string, quantity: number = 0): void {
-        let itemName: string;
-        if (typeof itemToRemove === 'string') {
-            itemName = itemToRemove
-            quantity = quantity > 0 ? quantity : 1;
-        } else {
-            itemName = itemToRemove.name;
-            quantity = quantity > 0 ? quantity : itemToRemove.quantity;
-        }
+    remove(itemToRemove: Item | string, quantity?: number): void {
+        const itemName = typeof itemToRemove === 'string' ? itemToRemove : itemToRemove.name;
+        const removeQuantity = quantity ?? (typeof itemToRemove === 'string' ? 1 : itemToRemove.quantity);
+        if (!(removeQuantity > 0)) return;
         const item = this.item(itemName);
 
         if (!item) return;
-
-        const removeQuantity = quantity ?? Math.min(item.quantity, this.count(itemName));
 
         if (item.quantity > removeQuantity) {
             item.quantity -= removeQuantity;
@@ -274,7 +268,8 @@ class Container {
         const item = this.item(itemName);
 
         if (item) {
-            const transferQuantity = quantity === 0 ? item.quantity : Math.min(quantity, item.quantity);
+            const transferQuantity = Math.min(quantity, item.quantity);
+            if (!(transferQuantity > 0)) return;
             this.remove(item, transferQuantity);
             const moved = Object.assign(item.copy(), { quantity: transferQuantity });
             container.add(moved);

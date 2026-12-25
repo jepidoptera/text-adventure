@@ -18,6 +18,8 @@ const buffs: { [key: string]: BuffCreator } = {
             duration: duration,
             power: power,
             plus: { defense: defenses(power) }
+        }).onCombine(function (freshShield) {
+            return freshShield;
         }).onTurn(async function () {
             // declines linearly
             this.power *= this.duration / (this.duration + 1);
@@ -36,6 +38,8 @@ const buffs: { [key: string]: BuffCreator } = {
                 strength: Math.ceil(power),
                 coordination: power / 4,
             },
+        }).onCombine(function (freshBloodlust) {
+            return freshBloodlust;
         }).onTurn(async function () {
             // declines linearly
             this.power *= this.duration / (this.duration + 1);

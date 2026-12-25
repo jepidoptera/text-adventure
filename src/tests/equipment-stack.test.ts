@@ -1,5 +1,36 @@
 import { A2D } from '../scenarios/A2D/game.js';
 import { Player } from '../scenarios/A2D/player.js';
+import { Container } from '../game/item.js';
+
+test('explicit zero never adds, removes, transfers, or acquires an item', async () => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const player = new Player('Tester', 'spellcaster', game);
+    player.items = [];
+    const inventory = player.inventory;
+    const other = new Container();
+    const gold = game.addItem({ name: 'gold', quantity: 57, container: inventory })!;
+    const acquire = jest.spyOn(gold, 'acquire');
+    other.add(gold, 0);
+    inventory.add(gold, 0);
+    inventory.remove('gold', 0);
+    inventory.remove(gold, 0);
+    await player.removeItem('gold', 0);
+    await player.giveItem(gold, 0);
+    await player.giveItem('keg_of_wine', 0);
+    game.addItem({ name: 'keg_of_wine', quantity: 0, container: inventory });
+    expect(inventory.transfer(gold, other, 0)).toBeUndefined();
+    expect(other.items).toHaveLength(0);
+    expect(inventory.items).toHaveLength(1);
+    expect(inventory.count('gold')).toBe(57);
+    expect(acquire).not.toHaveBeenCalled();
+
+    inventory.remove('gold');
+    expect(inventory.count('gold')).toBe(56);
+    inventory.transfer(gold, other);
+    expect(other.count('gold')).toBe(56);
+    other.remove(other.item('gold')!);
+    expect(other.count('gold')).toBe(0);
+});
 
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });

@@ -51,6 +51,67 @@ test('buffs shows applied defense, additive bonuses and the next poison payout',
     expect(poison.display(true)).toContain('-8 HP next hit');
 });
 
+test('Bloodlust refreshes both bonuses without stacking or spending BP on a weaker cast', async () => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const player = game.player = new Player('Tester', 'spellcaster', game);
+    player.abilities.bloodlust = 3;
+    player.base_stats.magic_level = 38;
+    player.mp = 0;
+    await player.spell('bloodlust');
+    expect(player.getBuff('bloodlust')).toBeUndefined();
+    player.mp = 6;
+    await player.spell('bloodlust');
+    expect(player.mp).toBe(0);
+    const partial = player.getBuff('bloodlust')!;
+    expect(partial.duration).toBe(30);
+    player.mp = 12;
+    await player.spell('bloodlust');
+    const full = player.getBuff('bloodlust')!;
+    expect(full.duration).toBe(60);
+    expect(full.power).toBeCloseTo(partial.power * 2);
+    const bonuses = { ...full.plus };
+    for (let i = 0; i < 30; i++) await full.turn();
+    player.mp = 1;
+    await player.spell('bloodlust');
+    expect(player.mp).toBe(1);
+    expect(player.getBuff('bloodlust')?.duration).toBe(30);
+    player.mp = 20;
+    await player.spell('bloodlust');
+    expect(player.mp).toBe(8);
+    const refreshed = player.getBuff('bloodlust')!;
+    expect(refreshed.duration).toBe(60);
+    expect(refreshed.plus).toEqual(bonuses);
+    expect(refreshed.plus.strength).toBe(32);
+    expect(refreshed.plus.coordination).toBeCloseTo(7.77);
+});
+
+test('recasting Master Shield restores its full defense and duration for only the elapsed cost', async () => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const player = game.player = new Player('Tester', 'spellcaster', game);
+    player.abilities.shield = 7;
+    player.base_stats.magic_level = 38;
+    player.mp = 255;
+    await player.spell('shield');
+    const original = player.getBuff('shield')!;
+    expect(player.mp).toBe(235);
+    for (let i = 0; i < 80; i++) await original.turn();
+    expect(original.duration).toBe(20);
+    expect(original.plus.defense?.sharp).toBeLessThan(25);
+    player.mp = 15;
+    await player.spell('shield');
+    expect(player.mp).toBe(15);
+    expect(player.getBuff('shield')?.duration).toBe(20);
+    player.mp = 255;
+    await player.spell('shield');
+    const refreshed = player.getBuff('shield')!;
+    expect(player.mp).toBe(239);
+    expect(refreshed.duration).toBe(100);
+    expect(refreshed.plus.defense?.sharp).toBe(97);
+    expect(refreshed.display()).toBe('<brightcyan>Shield: 97');
+    for (let i = 0; i < 10; i++) await refreshed.turn();
+    expect(refreshed.display(true)).toContain('+88 defense (9 turns)');
+});
+
 test('shield defenses follow rounded power until expiration', async () => {
     const game = new A2D({ send() {} } as any, async () => {}, async () => null);
     const player = game.player = new Player('Tester', 'spellcaster', game);

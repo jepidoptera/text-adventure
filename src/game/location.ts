@@ -191,7 +191,7 @@ class NodeInfo {
     }
 }
 
-function findPath(start: Location, goal: Location, character?: Character): string[] {
+function findPath(start: Location, goal: Location, character?: Character, requestedEnemy?: Character, blockedExit?: string): string[] {
     const openSet = new Map<string, NodeInfo>();
     const closedSet = new Map<string, NodeInfo>();
 
@@ -241,10 +241,10 @@ function findPath(start: Location, goal: Location, character?: Character): strin
 
         // Check all neighbors
         for (const [direction, neighbor] of current.adjacent) {
+            if (current === start && direction === blockedExit) continue;
             if (closedSet.has(neighbor.key)) continue;
             // can_go runs asynchronous departure hooks. Only run them on a real move.
-            if (character && neighbor !== start &&
-                neighbor.characters.reduce((sum, c) => sum + c.size, 0) + character.size > (neighbor.size || 5)) continue;
+            if (character && neighbor !== start && !character.canFit(neighbor, requestedEnemy)) continue;
             const tentativeG = currentInfo.g + 1;
             let neighborInfo = openSet.get(neighbor.key);
 

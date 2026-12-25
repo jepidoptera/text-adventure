@@ -24,7 +24,80 @@ const tribe_name: { [key: string]: string } = {
     'ierdale': 'Ierdale'
 }
 
+const ierdaleMilitary = new Set([
+    'colonel_arach', 'guard_captain', 'general_gant', 'general_kerry',
+    'security_guard', 'elite_guard', 'ierdale_soldier', 'ierdale_patrol'
+]);
+
+function isDefender(c: Character) {
+    return !c.dead && !c.pacifist && c.alignment === 'ierdale' && ierdaleMilitary.has(c.key);
+}
+
+function defendsAgainst(guard: Character, other: Character) {
+    if (guard.flags.invading && other.alignment === 'ierdale') return isDefender(other);
+    return !!other.flags[`enemy_of_${guard.alignment}`];
+}
+
 class A2dCharacter extends Character {
+    private defendsTribe = false;
+
+    override wouldAttackOnEntry(other: Character): boolean {
+        return super.wouldAttackOnEntry(other) ||
+            (!!this.flags.invading && isDefender(other)) ||
+            (this.defendsTribe && defendsAgainst(this, other));
+    }
+
+    override async encounter(other: Character) {
+        if (this.flags.orcEscort && !this.flags.invading && isDefender(other)) {
+            for (const escort of this.game.characters) {
+                if (escort.flags.orcEscort && !escort.dead) escort.flags.invading = true;
+            }
+        }
+        await super.encounter(other);
+        if (this.flags.invading && isDefender(other) && !this.hasAttackTarget) await this.fight(other);
+    }
+
+    protected override async pursueObjective(): Promise<boolean> {
+        if (!this.location) return false;
+        if (this.flags.orcEscort && !this.flags.invading) {
+            const leader = this.game.player?.location;
+            if (leader && leader !== this.location) await this.goto(leader);
+            return true;
+        }
+        if (!this.flags.invading) return super.pursueObjective();
+
+        // Reacquire a reachable military target after each fight. Never hunt civilians.
+        const center = this.game.find_location('Center of Town');
+        if (this.flags.occupying && this.location === center) return true;
+        const pending = [this.location];
+        const seen = new Set(pending);
+        for (const room of pending) {
+            const defender = room.characters.find(isDefender);
+            if (defender) {
+                delete this.flags.occupying;
+                if (room === this.location) await this.fight(defender);
+                else await this.goto(room);
+                return true;
+            }
+            for (const next of room.adjacent.values()) {
+                if (seen.has(next) || !this.canFit(next)) continue;
+                seen.add(next);
+                pending.push(next);
+            }
+        }
+        // If congestion cuts off a defender, keep looking instead of declaring victory.
+        this.flags.occupying = !this.game.characters.some(isDefender);
+        if (center && center !== this.location) {
+            if (seen.has(center)) await this.goto(center);
+            else {
+                // Respect normal capacity once the center is friendly.
+                const edge = pending.find(room => Array.from(room.adjacent.values()).includes(center));
+                if (edge && edge !== this.location) await this.goto(edge);
+            }
+        }
+        return true;
+    }
+
     class_name: string = ''
     _spellChance: ((this: A2dCharacter) => boolean) | undefined
     tripping: number = 0;
@@ -37,6 +110,14 @@ class A2dCharacter extends Character {
         // recover 100% of max hp per turn (when not in combat)
         if (!baseParams.hp_recharge) this.base_stats.hp_recharge = 1
         if (this.alignment == 'evil') this.hostile = true;
+        // The escort role survives saving. Install its response on template creation too.
+        if (this.alignment === 'orcs') {
+            this.onAttack(async function (attacker) {
+                if (this.flags.orcEscort) {
+                    await actions.call_help('orc_amazon', 'orc_behemoth', 'orc_emissary', 'orcish_soldier', 'grogren').call(this, attacker);
+                }
+            });
+        }
         if (!this.weaponName) {
             this.weaponName = 'fists';
             this.attackVerb = 'club';
@@ -91,6 +172,7 @@ class A2dCharacter extends Character {
     }
 
     onEncounter(action: (this: A2dCharacter, character: Character) => Promise<void>) {
+        this.defendsTribe = action === actions.defend_tribe;
         return super.onEncounter(this.bindMethod(action))
     }
 
@@ -299,6 +381,92 @@ class A2dCharacter extends Character {
     }
 }
 
+function grantOrcPass(player: Character) {
+    player.flags.orc_pass = true;
+    player.flags.enemy_of_orcs = false;
+    const combat = player.game.combatManager;
+    for (const orc of player.game.characters) {
+        if (orc.alignment !== 'orcs') continue;
+        // A remembered enemy can restart combat after the pass check.
+        orc.removeEnemy(player);
+        player.removeEnemy(orc);
+        if (orc.location === player.location) {
+            combat.removeHostility(orc, player);
+            combat.removeHostility(player, orc);
+        }
+        for (const [actor, target] of [[orc, player], [player, orc]]) {
+            if (actor.attackTarget !== target) continue;
+            actor.attackTarget = combat.findTarget(actor);
+            if (!actor.attackTarget) {
+                actor.offTimer('attack');
+                actor.offTimer('repel');
+                actor.remove_action('attack');
+            }
+        }
+    }
+}
+
+const emissaryJunction = 197;
+
+// The southern stretch is reserved from Biadon's summons onward, even after
+// the emissary leaves. Follow the road rather than assuming contiguous IDs.
+function protectedNodRooms(game: A2D) {
+    const rooms = new Set<Location>();
+    if (game.flags.biadon) {
+        let room = game.find_location(emissaryJunction);
+        while (room?.name === 'Path of Nod' && !rooms.has(room)) {
+            rooms.add(room);
+            room = room.adjacent.get('south') ?? null;
+        }
+    }
+    return rooms;
+}
+
+class NodEnemy extends A2dCharacter {
+    constructor(params: A2dCharacterParams) {
+        super(params);
+        this.onIdle(async function () {
+            const bounds = ['corroded gate', 'meadow', 'fork of nod', 'bog', 'cobblestone road'];
+            if (this.game.flags.biadon) bounds.push(String(emissaryJunction));
+            await actions.wander({ bounds }).call(this);
+        });
+        this.onRespawn(replaceNodEnemy);
+    }
+
+    async can_go(direction: string, from: Location | null = null) {
+        // Also catch moves queued before the summons.
+        const next = (from ?? this.location)?.adjacent.get(direction);
+        if (next && protectedNodRooms(this.game).has(next)) return false;
+        return super.can_go(direction, from);
+    }
+}
+
+export async function clearEmissaryRoute(game: A2D) {
+    const reserved = protectedNodRooms(game);
+    if (!reserved.size) return;
+    const north = game.find_all_locations('Path of Nod').filter(room => !reserved.has(room) && !room.playerPresent);
+    for (const room of reserved) {
+        for (const enemy of room.characters) {
+            if (!(enemy instanceof NodEnemy) || enemy.dead) continue;
+            const destination = randomChoice(north.filter(place => !place.characters.length)) ?? randomChoice(north);
+            if (!destination) return;
+            enemy.clear_actions();
+            await enemy.relocate(destination);
+        }
+    }
+}
+
+async function replaceNodEnemy(this: Character) {
+    const reserved = protectedNodRooms(this.game as A2D);
+    // The replacement takes the original's place. Cancel the normal respawn.
+    this.respawns = false;
+    await this.game.removeCharacter(this);
+    this.game.addCharacter({
+        key: randomChoice(['mutant hedgehog', 'giant scorpion', 'ogre', 'bandit', 'gogglebird']),
+        location: randomChoice(this.game.find_all_locations('Path of Nod').filter(room => !reserved.has(room)))
+    });
+}
+
 const actions = {
     wander: function ({ bounds, frequency = 1 / 2 }: { bounds?: string[], frequency?: number }) {
         bounds = bounds?.map(bound => bound.toLowerCase())
@@ -454,25 +622,26 @@ const actions = {
             this.print("That is not for sale here.");
             return;
         } else if (item.quantity > 1) {
-            quantity = parseInt(await this.input(`How many? `));
-            if (isNaN(quantity)) {
-                this.print("What?");
+            const input = (await this.input(`How many? `)).trim();
+            quantity = Number(input);
+            if (!/^\d+$/.test(input) || !Number.isSafeInteger(quantity)) {
+                this.print("type a number.");
                 return;
-            } else if (quantity > 1) {
+            }
+            if (quantity === 0) return;
+            if (quantity > 1) {
                 itemName = plural(item.name);
-            } else if (quantity < 0) {
-                this.print('No.');
-                return;
             }
         }
 
-        if (item.value * quantity > character.itemCount('gold')) {
+        const cost = item.value * quantity;
+        if (cost > character.itemCount('gold')) {
             this.print("You don't have enough money.");
             return;
         } else {
             character.giveItem(item.key, quantity);
-            character.removeItem('gold', item.value * quantity);
-            this.print(`Bought ${quantity > 1 ? quantity.toString() + ' ' : ''}${itemName} for ${item.value * quantity} GP.`);
+            if (cost > 0) character.removeItem('gold', cost);
+            this.print(`Bought ${quantity > 1 ? quantity.toString() + ' ' : ''}${itemName} for ${cost} GP.`);
 
             if (item.equipment_slot === 'armor' && quantity > 0) {
                 const player = character as Player
@@ -493,15 +662,25 @@ const actions = {
         if (character?.flags) character.flags[`enemy_of_${this.alignment}`] = true;
     },
     defend_tribe: async function (this: Character, attacker: Character) {
-        if (attacker.flags[`enemy_of_${this.alignment}`]) {
+        if (defendsAgainst(this, attacker)) {
             await this.fight(attacker);
         }
     },
     call_help(...characterNames: CharacterNames[]) {
-        return async function (this: Character) {
-            for (const char of this.game.characters.filter(c => characterNames.includes(c.key as CharacterNames))) {
-                if (!char.fighting) char.goto(this.location!);
-                await char.fight(this.attackTarget);
+        return async function (this: Character, attacker?: Character) {
+            // onAttack runs before the defender has necessarily chosen a target.
+            const enemy = attacker ?? this.attackTarget;
+            const room = this.location;
+            if (!enemy || !room) return;
+            for (const ally of this.game.characters) {
+                if (enemy.dead || enemy.location !== room) return;
+                if (!characterNames.includes(ally.key as CharacterNames) ||
+                    ally === this || ally === enemy || ally.dead || ally.fighting || ally.pacifist) continue;
+                if (ally.location === room) {
+                    await ally.fight(enemy);
+                } else if (ally.location && !ally.actionQueue.some(a => a.command.startsWith('assist '))) {
+                    await ally.goto(room, enemy);
+                }
             }
         }
     },
@@ -546,7 +725,7 @@ const characters = {
             this.print("the year of 1200, during that year there was rumored to be a strange")
             this.print("wizard living in this town, in this room.  It was rumored he died putting all")
             this.print("his life into 5 rings.  Rings of Time, Stone, Nature, Dreams, and")
-            this.print("the ring of Ultimate Power.  Please... recover these jewels for the good of ")
+            this.print("the ring of Ultimate Power.  Please... recover these rings for the good of ")
             this.print("life as whole.  They were taken from this wizard on his death bed, before the")
             this.print("kings guards could come and take them to the stronghold.  It was heard that  ")
             this.print("goblins had raided and plundered them.  This world will never survive with ")
@@ -598,7 +777,7 @@ const characters = {
                 && this.location?.character(this.name) === this
                 && direction == 'north' && character.isPlayer && character.flags.forest_pass) {
 
-                this.print("Cautiously you pull back your sleve to reveal your tatoo...")
+                this.print("Cautiously you pull back your sleeve to reveal your tattoo...")
                 await this.pause(3)
                 this.print("Yup you're fine, proceed.")
             } else if (direction == 'north' && !character.flags.forest_pass) {
@@ -689,7 +868,6 @@ const characters = {
                 this.goto(breach_point!)
                 this.game.find_character('colonel arach')?.goto(breach_point!)
                 const invading_army = this.game.find_all_characters(['dark angel', 'orcish soldier', 'orcish emissary', 'grogren']).filter(c => !c.dead)
-                invading_army.forEach(c => c.relocate(breach_point))
                 invading_army.push(this.game.addCharacter({ key: 'orc_amazon', location: breach_point! })!)
                 invading_army.push(this.game.addCharacter({ key: 'orc_behemoth', location: breach_point! })!)
                 invading_army.push(this.game.addCharacter({ key: 'orc_behemoth', location: breach_point! })!)
@@ -701,11 +879,13 @@ const characters = {
                 invading_army.push(this.game.addCharacter({ key: 'orcish_soldier', location: breach_point! })!)
                 invading_army.push(this.game.addCharacter({ key: 'orcish_soldier', location: breach_point! })!)
                 invading_army.push(this.game.addCharacter({ key: 'orcish_soldier', location: breach_point! })!)
-                invading_army.forEach(c => {
-                    c.relocate(breach_point!)
-                    c.goto('Center of Town');
+                for (const c of invading_army) {
+                    c.flags.invading = true;
+                    c.clear_actions();
+                    delete c.flags.destination;
                     c.enemies.push(player.name);
-                })
+                    await c.relocate(breach_point!);
+                }
                 this.game.flags.orc_battle = true
             }
             if (!this.game.flags.biadon) {
@@ -909,12 +1089,7 @@ const characters = {
             actions.declare_war
         ).onEncounter(
             actions.defend_tribe
-        ).fightMove(async function () {
-            for (let soldier of this.game.find_all_characters('ierdale_soldier')) {
-                soldier.goto(this.location!.key)
-                await soldier.fight(this.attackTarget)
-            }
-        }).dialog(async function (player: Character) {
+        ).fightMove(actions.call_help('ierdale_soldier')).dialog(async function (player: Character) {
             if (this.game.flags.ierdale_mission == 'complete') {
                 this.print()
             } else {
@@ -949,14 +1124,7 @@ const characters = {
             actions.declare_war
         ).onEncounter(
             actions.defend_tribe
-        ).fightMove(async function () {
-            for (let soldier of this.game.find_all_characters('ierdale_soldier')) {
-                if (!soldier.fighting) {
-                    soldier.goto(this.location!.key)
-                    await soldier.fight(this.attackTarget)
-                }
-            }
-        });
+        ).fightMove(actions.call_help('ierdale_soldier'));
     },
 
     security_page(game: GameState) {
@@ -1385,7 +1553,7 @@ const characters = {
                 this.print(`Colonel Arach -- Assassin!`);
                 this.print('              -- Soldiers!  To me!')
             }
-            actions.call_help('ierdale_soldier', 'general_gant', 'general_kerry', 'security_guard').bind(this)();
+            await actions.call_help('ierdale_soldier', 'general_gant', 'general_kerry', 'security_guard').call(this, attacker);
         }).fightMove(actions.heal);
     },
 
@@ -1816,6 +1984,7 @@ const characters = {
     },
 
     dark_angel(game: GameState) {
+        const hasPass = (character: Character) => character.flags.orc_pass && !character.flags.enemy_of_orcs;
         return new A2dCharacter({
             game: game,
             key: 'dark angel',
@@ -1844,12 +2013,16 @@ const characters = {
                 await spells['fire'].call(this, this.attackTarget)
             }
         }).onEncounter(async function (character) {
-            if (character.alignment !== this.alignment && (character.flags.enemy_of_orcs || !character.flags.orc_pass)) {
+            if (character.alignment !== this.alignment && !hasPass(character)) {
                 if (character.pacifist) {
                     console.log(`${character.name} is a pacifist and won't attack the dark angel.`);
                 }
                 await this.fight(character)
             }
+        }).allowDeparture(async function (character, direction) {
+            // Each surviving angel guards the streets into town. Allow retreat to the gate.
+            return !character.isPlayer || this.dead || this.location?.name !== 'Grobin Square'
+                || direction === 'west' || hasPass(character);
         }).onAttack(async function (attacker) {
             // pass revoked
             attacker.flags.orc_pass = false;
@@ -1911,6 +2084,7 @@ const characters = {
             chase: true,
             pacifist: false,
         }).dialog(async function (player: Character) {
+            this.flags.introduced = true;
             this.print(`I am the emissary of the orcs. I'm seeking you in particular, `, 1)
             this.color(red)
             this.print(player.name, 1);
@@ -1946,7 +2120,7 @@ const characters = {
                 this.print("Accept? [y/n]");
                 if (await this.getKey(['y', 'n']) == "y") {
                     this.print("Follow me, then.")
-                    this.game.player.flags.orc_pass = true;
+                    grantOrcPass(player);
                     this.flags.lead_player = true;
                     const stronghold = this.game.find_location('Orcish Stronghold');
                     if (stronghold) {
@@ -1955,8 +2129,6 @@ const characters = {
                         console.log('Orcish stronghold not found!');
                     }
                     await this.go(this.flags.path.shift());
-                    player.flags.orc_pass = true;
-                    player.flags.enemy_of_orcs = false;
                 } else {
                     this.print("That means death.");
                     this.pacifist = false;
@@ -1969,7 +2141,13 @@ const characters = {
                 await this.fight(player)
             }
         }).onEncounter(async function (player) {
-            if (this.flags.lead_player && player.isPlayer) {
+            if (!player.isPlayer) return;
+            if (!this.flags.introduced && !this.flags.lead_player && !this.flags.minions && !this.hasEnemy(player)) {
+                player.flags.path = [];
+                await this.talk(player);
+                return;
+            }
+            if (this.flags.lead_player) {
                 if (this.location?.name == 'Orcish Stronghold') {
                     delete this.flags.lead_player;
                     delete this.flags.path;
@@ -3175,15 +3353,12 @@ const characters = {
                             this.game.player.flags.enemy_of_ierdale = true
                             const soldiers = ['orc_amazon', 'orc_behemoth', 'orc_behemoth', 'gryphon']
                             game = this.game;
-                            soldiers.forEach(
-                                soldier => game.addCharacter(
+                            for (const soldier of soldiers) {
+                                const escort = game.addCharacter(
                                     { key: soldier, location: this.location! }
-                                )?.onIdle(
-                                    actions.follow(player)
-                                ).onAttack(
-                                    actions.call_help('orc_amazon', 'orc_behemoth', 'orc_emissary', 'orc_behemoth', 'orcish_soldier', 'grogren')
-                                )
-                            );
+                                )!;
+                                escort.flags.orcEscort = true;
+                            }
                             this.print("Here, take these soldiers and this gryphon on your way.");
                             this.print("Good luck and remeber you must kill EVERY LAST soldier and general in Ierdale.");
                         } else {
@@ -3203,7 +3378,10 @@ const characters = {
                         this.print("You must kill ALL the soldiers and generals in Ierdale before I tell you my");
                         this.print("secret.");
                         this.print("NOW GET BACK TO BATTLE!");
+                        return;
                     }
+                    if (this.flags.ambushStarted) return;
+                    this.flags.ambushStarted = true;
                     this.print("Congradulations!  You have defeated the entire army of Ierdale. That will show");
                     this.print("thoes dirty HUMAN BASTARDS!");
                     this.print("I will now tell you the Vital secret.");
@@ -3243,11 +3421,13 @@ const characters = {
                             await ieadon.fight(player);
                         }
                     }
-                    this.game.addCharacter({ key: 'gryphon', location: this.location! })?.onDeath(soldierDown);
-                    this.game.addCharacter({ key: 'orc_behemoth', location: this.location! })?.onDeath(soldierDown);
-                    this.game.addCharacter({ key: 'orc_behemoth', location: this.location! })?.onDeath(soldierDown);
-                    this.game.addCharacter({ key: 'orc_amazon', location: this.location! })?.onDeath(soldierDown);
                     (player as Player).disableCommands(['save'], 'no.')
+                    for (const key of ['gryphon', 'orc_behemoth', 'orc_behemoth', 'orc_amazon'] as const) {
+                        const guard = this.game.addCharacter({ key, location: this.location! })!;
+                        guard.onDeath(soldierDown);
+                        guard.addEnemy(player);
+                        await guard.fight(player);
+                    }
                     // Fight 157
                     // this.print("Ieadon is hiding in a mysterious place know as ", 1);
                     // this.color(red);
@@ -3655,7 +3835,7 @@ const characters = {
                 this.color(red)
                 this.print("Security Guard -- Colonel Arach!  Help!");
             }
-            actions.call_help('colonel_arach').bind(this)()
+            await actions.call_help('colonel_arach').call(this, attacker);
         })
     },
 
@@ -4191,7 +4371,7 @@ const characters = {
             flags: { enemy_of_orcs: true },
         }).dialog(async function (player: Character) {
             this.print("Nice day aint it?");
-            this.print("I Heard about these 4 jewels once...  heard one was in the forest 'o theives.");
+            this.print("I heard about these 4 rings once...  heard one was in the Forest of Thieves.");
             this.print("Talk to the Cleric to get some liquid... if he's still alive, he's dying.");
             this.print();
             this.print("Talk to the \"peasant elder\" more than once, she has a lot to say.");
@@ -4939,6 +5119,7 @@ const characters = {
             this.print()
             await this.pause(10);
             this.print("Also, you can have this.")
+            await this.game.player.giveItem('magic acorn')
             this.print("<blue><received magic acorn>")
             await this.pause(5);
             this.print()
@@ -5016,8 +5197,7 @@ const characters = {
             await this.pause(5);
             this.color(red);
             this.print("Ow...", 1); this.color(black); this.print(" Thats gota hurt");
-            player.flags.orc_pass = true;
-            player.flags.enemy_of_orcs = false;
+            grantOrcPass(player);
             player.removeItem('gold', 1000);
         });
     },
@@ -5079,7 +5259,8 @@ const characters = {
             } else if (!stronghold) {
                 console.log('Orc stronghold not found')
             }
-            this.game.addCharacter({ key: 'orc_emissary', location: 197 })
+            await clearEmissaryRoute(this.game);
+            this.game.addCharacter({ key: 'orc_emissary', location: emissaryJunction })
             const dispatches = [
                 'center of town',
                 'beet street',
@@ -5176,7 +5357,7 @@ const characters = {
     },
 
     "giant scorpion"(game: GameState) {
-        return new A2dCharacter({
+        return new NodEnemy({
             game: game,
             key: 'giant scorpion',
             pronouns: { "subject": "It", "object": "it", "possessive": "its" },
@@ -5192,15 +5373,6 @@ const characters = {
             hostile: true,
             items: [],
             respawn_time: 200,
-        }).onIdle(
-            actions.wander({ bounds: ['corroded gate', 'meadow', 'fork of nod', 'bog', 'cobblestone road'] })
-        ).onRespawn(async function () {
-            await this.game.removeCharacter(this);
-            this.respawns = false;
-            this.game.addCharacter({
-                key: randomChoice(['mutant hedgehog', 'giant scorpion', 'ogre', 'bandit', 'gogglebird']),
-                location: randomChoice(this.game.find_all_locations('Path of Nod'))
-            })
         }).onDealDamage(async function (target, damage) {
             const tdam = Object.values(damage).reduce((a, b) => a + b, 0)
             await target.addBuff(getBuff('poison')({ power: tdam, duration: tdam }))
@@ -5208,7 +5380,7 @@ const characters = {
     },
 
     "mutant hedgehog"(game: GameState) {
-        return new A2dCharacter({
+        return new NodEnemy({
             game: game,
             key: 'mutant hedgehog',
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
@@ -5242,19 +5414,11 @@ const characters = {
                 await this.attackTarget?.addBuff(getBuff('poison')({ power: dam, duration: dam }))
                 console.log(`duration: ${this.attackTarget?.getBuff('poison')?.duration}`)
             }
-        }).onIdle(
-            actions.wander({ bounds: ['corroded gate', 'meadow', 'fork of nod', 'bog', 'cobblestone road'] })
-        ).onRespawn(async function () {
-            await this.game.removeCharacter(this);
-            this.game.addCharacter({
-                key: randomChoice(['mutant hedgehog', 'giant scorpion', 'ogre', 'bandit', 'gogglebird']),
-                location: randomChoice(this.game.find_all_locations('Path of Nod'))
-            })
         })
     },
 
     "ogre"(game: GameState) {
-        return new A2dCharacter({
+        return new NodEnemy({
             game: game,
             key: 'ogre',
             pronouns: pronouns.male,
@@ -5270,19 +5434,11 @@ const characters = {
             alignment: 'evil',
             hostile: true,
             respawn_time: 200,
-        }).onIdle(
-            actions.wander({ bounds: ['corroded gate', 'meadow', 'fork of nod', 'bog', 'cobblestone road'] })
-        ).onRespawn(async function () {
-            await this.game.removeCharacter(this);
-            this.game.addCharacter({
-                key: randomChoice(['mutant hedgehog', 'giant scorpion', 'ogre', 'bandit', 'gogglebird']),
-                location: randomChoice(this.game.find_all_locations('Path of Nod'))
-            })
         })
     },
 
     "bandit"(game: GameState) {
-        return new A2dCharacter({
+        return new NodEnemy({
             game: game,
             key: 'bandit',
             pronouns: pronouns.male,
@@ -5298,19 +5454,11 @@ const characters = {
             alignment: 'evil',
             hostile: true,
             respawn_time: 200,
-        }).onIdle(
-            actions.wander({ bounds: ['corroded gate', 'meadow', 'fork of nod', 'bog', 'cobblestone road'] })
-        ).onRespawn(async function () {
-            await this.game.removeCharacter(this);
-            this.game.addCharacter({
-                key: randomChoice(['mutant hedgehog', 'giant scorpion', 'ogre', 'bandit', 'gogglebird']),
-                location: randomChoice(this.game.find_all_locations('Path of Nod'))
-            })
         })
     },
 
     "gogglebird"(game: GameState) {
-        return new A2dCharacter({
+        return new NodEnemy({
             game: game,
             key: 'gogglebird',
             pronouns: pronouns.inhuman,
@@ -5340,18 +5488,12 @@ const characters = {
                 }
                 let dam = highRandom(50);
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'fire') || 0;
-                this.print(this.describeAttack(this.attackTarget!, 'blue fire', 'fire', dam));
+                if (this.location?.playerPresent) {
+                    this.print(this.describeAttack(this.attackTarget!, 'blue fire', 'fire', dam));
+                }
                 this.attackTarget?.hurt({ fire: dam }, this);
                 console.log('fire damage =', dam);
             }
-        }).onIdle(
-            actions.wander({ bounds: ['corroded gate', 'meadow', 'fork of nod', 'bog', 'cobblestone road'] })
-        ).onRespawn(async function () {
-            await this.game.removeCharacter(this);
-            this.game.addCharacter({
-                key: randomChoice(['mutant hedgehog', 'giant scorpion', 'ogre', 'bandit', 'gogglebird']),
-                location: randomChoice(this.game.find_all_locations('Path of Nod'))
-            })
         })
     },
 

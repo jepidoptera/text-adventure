@@ -1,12 +1,14 @@
 import { A2D } from '../scenarios/A2D/game.js';
 import { Player } from '../scenarios/A2D/player.js';
 import { Item } from '../game/item.js';
+import { getBuff } from '../scenarios/A2D/buffs.js';
 
 async function setup() {
     const game = new A2D({ send() {} } as any, async () => {}, async () => null);
     await game.loadScenario({ locations: { 1: { name: 'camp', adjacent: {} } }, flags: {} });
     const player = game.player = new Player('tester', 'spellcaster', game);
-    player.base_stats.strength = 14;
+    player.base_stats.max_sp = 56;
+    player.hunger = 0;
     player.inventory.items = [];
     const room = game.find_location('1')!;
     player.location = room;
@@ -17,6 +19,69 @@ async function setup() {
 
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
+
+test('drop accepts counted plurals and merges just that many into the room', async () => {
+    const { player, room, item, log } = await setup();
+    player.inventory.add(item('club', 1, 5));
+    room.add(item('club', 1));
+    await player.drop('4 clubs');
+    expect(log).toHaveBeenLastCalledWith('Dropped 4 clubs');
+    expect(player.itemCount('club')).toBe(1);
+    expect(room.count('club')).toBe(5);
+    await player.drop('club');
+    expect(log).toHaveBeenLastCalledWith('Dropped club');
+    expect(room.count('club')).toBe(6);
+    expect(player.itemCount('club')).toBe(0);
+});
+
+test('drop validates counts and supports a whole multiword stack', async () => {
+    const { player, room, item } = await setup();
+    player.inventory.add(item('spiked club', 1, 4));
+    for (const count of ['0', '-1', '1.5', '5']) {
+        await player.drop(count + ' spiked clubs');
+        expect(player.itemCount('spiked club')).toBe(4);
+        expect(room.count('spiked club')).toBe(0);
+    }
+    await player.drop('4 spiked clubs');
+    expect(room.count('spiked club')).toBe(4);
+    expect(player.itemCount('spiked club')).toBe(0);
+});
+
+test('capacity follows max SP, including Nature and hunger, but ignores spent SP and Bloodlust', async () => {
+    const { game, player, room, item } = await setup();
+    player.base_stats.max_sp = 50;
+    player.sp = 1;
+    expect(player.max_carry).toBe(25);
+    const strength = player.strength;
+    await player.addBuff(getBuff('bloodlust')({ power: 20, duration: 130 }));
+    expect(player.strength).toBeGreaterThan(strength);
+    expect(player.max_carry).toBe(25);
+    game.addItem({ name: 'ring_of_nature', container: player.inventory });
+    await player.equip('ring of nature', 'ring');
+    expect(player.max_carry).toBe(37.5);
+    room.add(item('load', 1.5, 26));
+    await player.get('load');
+    expect(player.itemCount('load')).toBe(25);
+    player.hunger = 30;
+    expect(player.max_carry).toBe(30);
+    await player.get('load');
+    expect(player.itemCount('load')).toBe(25);
+    expect(room.count('load')).toBe(1);
+    player.hunger = 0;
+    player.base_stats.max_sp += 2;
+    expect(player.max_carry).toBe(39);
+    await player.get('load');
+    expect(player.itemCount('load')).toBe(26);
+});
+
+test('the fairy sprite grants one magic acorn after Ziatos even with a full pack', async () => {
+    const { game, player, item } = await setup();
+    player.inventory.add(item('load', 28));
+    const ziatos = game.addCharacter({ key: 'ziatos', location: '1' })!;
+    ziatos.pause = async () => {};
+    await ziatos.die(player);
+    expect(player.itemCount('magic acorn')).toBe(1);
+});
 
 test('takes only what fits and refuses another from the same stack', async () => {
     const { player, room, log, item } = await setup();

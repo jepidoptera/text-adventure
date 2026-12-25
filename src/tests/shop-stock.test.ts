@@ -1,4 +1,21 @@
 import { A2D } from '../scenarios/A2D/game.js';
+import { Player } from '../scenarios/A2D/player.js';
+
+test.each(['0', '00', '0.5', '1x', '1', '2'])('buying a keg with input %s and 57 GP', async input => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    jest.spyOn(game, 'input').mockResolvedValue(input);
+    const shop = game.addCharacter({ key: 'grocer', location: 'test' })!;
+    const buyer = new Player('Tester', 'spellcaster', game);
+    buyer.items = [];
+    await buyer.giveItem('gold', 57);
+    const output = jest.fn();
+    shop.print = output;
+    await shop.interactions.get('buy')!(buyer, 'keg of wine');
+    const purchased = input === '1' ? 1 : 0;
+    expect(buyer.itemCount('gold')).toBe(57 - 45 * purchased);
+    expect(buyer.itemCount('keg of wine')).toBe(purchased);
+    expect(output.mock.calls.filter(([line]) => line.startsWith('Bought '))).toHaveLength(purchased);
+});
 
 test('a letter at the pawn prompt leaves the transaction untouched', async () => {
     const game = new A2D({ send() {} } as any, async () => {}, async () => null);

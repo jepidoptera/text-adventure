@@ -265,7 +265,7 @@ const items = {
             value: 25,
             game: game
         }).on_drink(async function (player) {
-            player.mp += 20;
+            player.mp = Math.min(player.max_mp, player.mp + player.max_mp * 0.4);
         })
     },
     keg_of_wine(game: GameState) {
@@ -275,7 +275,7 @@ const items = {
             value: 45,
             game: game
         }).on_drink(async function (player) {
-            player.mp += 40;
+            player.mp = player.max_mp;
         })
     },
     nip_of_gin(game: GameState) {

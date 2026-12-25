@@ -235,6 +235,7 @@ class Character {
     time: number = 0;
     following: string = '';
     actionQueue: { command: string, time: number }[] = [];
+    private blockedStep?: { room: Location, direction: string, attempts: number };
     actionTiming: Record<string, number>;
     reactionQueue: { command: string, time: number, repeat?: number }[] = [];
     // fighting: boolean = false;
@@ -529,6 +530,9 @@ class Character {
     async fight(enemy: Character | null = null) {
         if (this.dead && enemy != null) return;
         if (this.pacifist) return;
+        // A mutual hostility alone doesn't mean the defender has started attacking.
+        if (enemy && this.attackTarget === enemy && this.hasAttackTarget &&
+            this.hasTimer('attack') && this.game.combatManager.getEnemies(this).includes(enemy)) return;
         if (enemy?.pacifist) {
             for (let action of enemy?._onAttack || []) {
                 await action.call(enemy, this);
@@ -667,6 +671,7 @@ class Character {
     }
 
     async transferItem(item: string | Item | undefined, character: Character, quantity?: number) {
+        if (quantity !== undefined && !(quantity > 0)) return;
         if (typeof item === 'string') item = this.inventory.item(item);
         if (item) {
             this.inventory.transfer(item, character.inventory, quantity ?? item.quantity);
@@ -681,6 +686,7 @@ class Character {
     }
 
     async giveItem(item: Item | keyof this['game']['itemTemplates'], quantity?: number) {
+        if (quantity !== undefined && !(quantity > 0)) return;
         if (!(item instanceof Item)) {
             const tempitem = this.game.addItem(
                 item instanceof Item ? item : { name: item as string, quantity: quantity ?? 1 }
@@ -720,6 +726,22 @@ class Character {
         return this.inventory.item(itemName);
     }
 
+    // Pathfinding must not run encounter callbacks or start combat.
+    wouldAttackOnEntry(other: Character): boolean {
+        return this.attackTarget === other || this.hasEnemy(other);
+    }
+
+    canFit(room: Location, requestedEnemy?: Character): boolean {
+        const occupants = room.characters;
+        if (occupants.reduce((sum, c) => sum + c.size, 0) + this.size <= (room.size || 5)) return true;
+        if (this.dead || this.pacifist) return false;
+        const assist = this.actionQueue.find(a => a.command.startsWith('assist '));
+        return occupants.some(c => c !== this && !c.dead && !c.pacifist && (
+            this.wouldAttackOnEntry(c) || c.wouldAttackOnEntry(this) ||
+            c === requestedEnemy || assist?.command === `assist ${room.key} ${c.unique_id}`
+        ));
+    }
+
     async can_go(direction: string, from: Location | null = null): Promise<boolean> {
         if (!from) from = this.location;
         if (!from) return false;
@@ -730,9 +752,7 @@ class Character {
         } else if (!newLocation) {
             console.log(`Unexpected error: ${direction} exists but location is undefined.`);
             return false;
-        } else if (
-            newLocation.characters.reduce((sum, character) => sum + character.size, 0) + this.size > (newLocation.size || 5)
-        ) {
+        } else if (!this.canFit(newLocation)) {
             // console.log(`Can't go ${direction} from ${from.name} because it's too crowded.`)
             return false;
         }
@@ -761,8 +781,10 @@ class Character {
         }
     }
 
-    async goto(location: string | Location | null) {
+    async goto(location: string | Location | null, requestedEnemy?: Character) {
+        this.blockedStep = undefined;
         if (location == null) {
+            delete this.flags.destination;
             console.log(`${this.name} goes nowhere.`)
             this.actionQueue = [];
             return;
@@ -773,9 +795,30 @@ class Character {
             else { console.log(`${location} not found.`); return this }
         }
         console.log(`${this.name} goes to ${location.name} from ${this.location?.name}`)
-        if (this.location) this.actionQueue = this.findPath(location).map(direction => ({ command: `go ${direction}`, time: 10 }));
-        // console.log(`path is ${this.actionQueue}`)
+        this.planRoute(location, requestedEnemy);
         return this;
+    }
+
+    private planRoute(destination: Location, enemy?: Character, blockedExit?: string) {
+        const path = this.location ? findPath(this.location, destination, this, enemy, blockedExit) : [];
+        this.actionQueue = path.map(direction => ({ command: `go ${direction}`, time: 10 }));
+        if (enemy) {
+            // Assistance temporarily supersedes an existing assignment.
+            if (path.length) this.queue_action({ command: `assist ${destination.key} ${enemy.unique_id}`, time: 0 });
+        } else if (path.length) {
+            this.flags.destination = destination.key;
+        } else {
+            delete this.flags.destination;
+        }
+    }
+
+    private assistance() {
+        const order = this.actionQueue.find(a => a.command.startsWith('assist '));
+        if (!order) return;
+        const [room, id] = splitFirst(order.command.slice(7));
+        const destination = this.game.find_location(room);
+        const enemy = destination?.characters.find(c => c.unique_id === id && !c.dead);
+        return { destination, enemy };
     }
 
     async relocate(newLocation: Location | null, direction?: string) {
@@ -788,6 +831,8 @@ class Character {
         await this.location?.exit(this, direction);
         if (this.location) this.exit(this.location);
         this.location = newLocation;
+        this.blockedStep = undefined;
+        if (newLocation?.key === this.flags.destination) delete this.flags.destination;
         await newLocation?.enter(this);
         if (newLocation) this.enter(newLocation);
         for (let character of newLocation?.characters ?? []) {
@@ -798,9 +843,9 @@ class Character {
         }
     }
 
-    findPath(end: Location): string[] {
+    findPath(end: Location, requestedEnemy?: Character): string[] {
         if (!this.location) return [];
-        return findPath(this.location, end, this);
+        return findPath(this.location, end, this, requestedEnemy);
     }
 
     async die(cause?: any) {
@@ -810,6 +855,7 @@ class Character {
         console.log(`${this.name} dies from ${cause?.name ?? 'no reason'}.`)
         this.actionQueue = [];
         this.reactionQueue = [];
+        delete this.flags.destination;
         this.clearBuffs();
 
         // Handle combat state through combat manager
@@ -1073,12 +1119,22 @@ class Character {
         let [verb, args] = splitFirst(command);
         // console.log(`${this.name} action ${verb}: ${args}`)
         if (verb == 'go') verb = args;
-        if (this.location?.adjacent.has(verb)) {
-            if (await this.can_go(verb)) {
+        if (this.location && (this.location.adjacent.has(verb) || command.startsWith('go '))) {
+            if (this.location.adjacent.has(verb) && await this.can_go(verb)) {
                 await this.go(verb);
             } else {
-                // try again next turn
-                this.push_action({ command: command });
+                if (this.blockedStep?.room !== this.location || this.blockedStep.direction !== verb) {
+                    this.blockedStep = { room: this.location, direction: verb, attempts: 0 };
+                }
+                if (++this.blockedStep.attempts <= 3) {
+                    this.push_action({ command });
+                } else {
+                    this.blockedStep = undefined;
+                    const help = this.assistance();
+                    const goal = help?.destination ?? (this.flags.destination && this.game.find_location(this.flags.destination));
+                    if (goal) this.planRoute(goal, help?.enemy, verb);
+                    else this.remove_action('go ');
+                }
             }
         } else if (verb == 'attack') {
             if (this.attackTarget && this.attackTarget.location === this.location) {
@@ -1087,6 +1143,12 @@ class Character {
             } else {
                 this.attackTarget = null;
                 // this.fighting = false;
+            }
+        } else if (verb == 'assist') {
+            const [room, id] = splitFirst(args);
+            if (!this.fighting && this.location?.key === room) {
+                const enemy = this.location.characters.find(c => c.unique_id === id);
+                if (enemy && !enemy.dead) await this.fight(enemy);
             }
         } else if (verb == 'repel') {
             console.log(`${this.name} repels ${args}`)
@@ -1191,9 +1253,17 @@ class Character {
         }
     }
 
+    protected async pursueObjective(): Promise<boolean> {
+        if (!this.flags.destination) return false;
+        const goal = this.game.find_location(this.flags.destination);
+        if (goal) this.planRoute(goal);
+        else delete this.flags.destination;
+        return this.actionQueue.length > 0;
+    }
+
     async idle() {
         this.time = 0;
-        await this._onIdle?.();
+        if (this.fighting || !await this.pursueObjective()) await this._onIdle?.();
         if (!this.hasAttackTarget) {
             let enemy = this.findEnemy();
             if (enemy) {
@@ -1207,6 +1277,12 @@ class Character {
     }
 
     async turn() {
+        const help = this.assistance();
+        if (help && !help.enemy) {
+            this.remove_action('go ');
+            this.remove_action('assist ');
+            this.blockedStep = undefined;
+        }
         if (this.actionQueue.length > 0) {
             const next_action = this.actionQueue.shift();
             if (next_action) await this.execute(next_action);
