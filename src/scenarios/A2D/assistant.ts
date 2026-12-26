@@ -19,11 +19,50 @@ class Hint {
     }
 }
 
+function colonelPresent(player: Player) {
+    return player.location?.name === "Center of Town" &&
+        player.location.characters.some(character => character.key === 'colonel_arach' && !character.dead);
+}
+
 const hintParams: hintParameters[] = [
     {
         name: 'glowing portal',
         text: ["type 'enter portal' to go back to town."],
         condition: player => !!player.location?.landmarks.some(l => l.key === 'glowing_portal')
+    }, {
+        name: 'flee',
+        text: ['you can type "flee" to run away.'],
+        condition: (player: Player) => player.fighting && player.hp < 10,
+        repeats: 5
+    }, {
+        name: 'wield',
+        text: [
+            'fighting empty-handed is not ideal.',
+            'type "wield club" to equip a weapon.'
+        ],
+        condition: (player: Player) => player.fighting && (!player.equipment['right hand'] || player.equipment['right hand'].name === 'fist') && player.has('club'),
+    }, {
+        name: 'cast spell',
+        text: [`type "cast bolt" to cast a spell.`],
+        condition: (player: Player) => player.abilities['bolt'] > 0 && player.fighting,
+        repeats: 3
+    }, {
+        name: 'cast newbie',
+        text: ['type "cast newbie" to cast a fast and low-cost spell.'],
+        condition: (player: Player) => !player.abilities['bolt'] && player.abilities['newbie'] > 0 && player.fighting,
+        repeats: 3
+    }, {
+        name: 'heal',
+        text: ['type "heal" to heal yourself.'],
+        condition: (player: Player) => player.max_hp - player.hp > player.healing && !player.lastCommand.slice(0, 5).includes('heal'),
+        repeats: 3
+    }, {
+        name: 'left attack',
+        text: [
+            'type "\\" to attack with your left hand.'
+        ],
+        condition: player => player.fighting,
+        repeats: 5
     }, {
         name: 'go east',
         text: ["Go east to learn about the plot."],
@@ -49,38 +88,17 @@ const hintParams: hintParameters[] = [
         text: ['type "look" to look around.'],
         condition: (player: Player) => true,
     }, {
-        name: 'flee',
-        text: ['you can type "flee" to run away.'],
-        condition: (player: Player) => player.fighting && player.hp < 10,
-        repeats: 5
-    }, {
         name: 'fight',
         text: ['type "attack clubman" to smash this loser.'],
         condition: (player: Player) => (player.location?.characters.some(character => character.name === 'clubman') ?? false) && !player.fighting,
-    }, {
-        name: 'wield',
-        text: [
-            'fighting empty-handed is not ideal.',
-            'type "wield club" to equip a weapon.'
-        ],
-        condition: (player: Player) => player.fighting && player.equipment['right hand']?.name == 'fist',
-    }, {
-        name: 'left attack',
-        text: [
-            'type "\\" to attack with your left hand.'
-        ],
-        condition: (player: Player) => {
-            if (player.fighting && Object.values(player.assistantHintsUsed).reduce((sum, current) => current + sum) % player.assistantHintsUsed['left attack'] == 0) {
-                return true;
-            } else { return false }
-        },
-        repeats: 5
     }, {
         name: 'check equipment',
         text: [
             'type "equipment" to see your gear.',
         ],
-        condition: (player: Player) => !player.fighting && Object.values(player.equipment).reduce((sum, item) => sum + (item ? 1 : 0), 0) > player.assistantHintsUsed['check equipment'],
+        condition: player => !player.fighting &&
+            Object.values(player.equipment).filter(item => item && item.name !== 'fist').length >
+                (player.assistantHintsUsed['check equipment'] ?? 0),
         repeats: 5
     }, {
         name: 'get item',
@@ -90,21 +108,6 @@ const hintParams: hintParameters[] = [
             this.text = [`type "get ${player.location?.items[0].name}" to pick it up.`];
             return true;
         },
-        repeats: 3
-    }, {
-        name: 'cast spell',
-        text: [`type "cast bolt" to cast a spell.`],
-        condition: (player: Player) => player.abilities['bolt'] > 0 && player.fighting,
-        repeats: 3
-    }, {
-        name: 'cast newbie',
-        text: ['type "cast newbie" to cast a fast and low-cost spell.'],
-        condition: (player: Player) => player.abilities['bolt'] == 0 && player.abilities['newbie'] > 0 && player.fighting,
-        repeats: 3
-    }, {
-        name: 'heal',
-        text: ['type "heal" to heal yourself.'],
-        condition: (player: Player) => player.max_hp - player.hp > player.healing && !player.lastCommand.slice(0, 5).includes('heal'),
         repeats: 3
     }, {
         name: 'stats',
@@ -170,23 +173,28 @@ const hintParams: hintParameters[] = [
         text: [
             "talk to this colonel.",
         ],
-        condition: (player: Player) => player.location?.name == "Center of Town",
+        condition: colonelPresent,
     }, {
         name: 'arach2',
         text: [
             "talk to the colonel again - you have something he wants.",
         ],
-        condition: (player: Player) => player.location?.name == "Center of Town" && player.has('bug repellent'),
+        condition: player => colonelPresent(player) && player.has('bug repellent'),
     }
 ]
-let hints = hintParams.map(hint => new Hint(hint));
+const hints = hintParams.map(hint => new Hint(hint));
+
+// Leave two assistant checks between repeats, even if neither shows a hint.
+const recentHints = new WeakMap<Player, string[]>();
 
 function assistant(player: Player) {
+    const recent = recentHints.get(player) ?? [];
     const hint = hints.filter(
-        hint => (player.assistantHintsUsed[hint.name] || 0) < hint.repeats
+        hint => !recent.includes(hint.name) && (player.assistantHintsUsed[hint.name] || 0) < hint.repeats
     ).find(
         hint => hint.condition(player)
     );
+    recentHints.set(player, [hint?.name ?? '', ...recent.slice(0, 1)]);
     if (hint) {
         player.game.color(magenta);
         for (let line of hint.text) {

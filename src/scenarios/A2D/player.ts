@@ -2067,7 +2067,7 @@ class Player extends A2dCharacter {
             backDirection: character.backDirection,
             disabledCommands: character.disabledCommands,
             flags: { ...character.flags, path: [] },
-            assistantHintsUsed: character.assistantHintsUsed,
+            assistantHintsUsed: character.assistantHintsUsed ?? {},
             hp: Math.max(1, character._hp || character.hp),
             sp: character._sp || character.sp,
             mp: character._mp || character.mp,
