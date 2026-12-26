@@ -5089,25 +5089,7 @@ const characters = {
                 player.abilities['bloodlust'] = player.abilities['bloodlust'] ? player.abilities['bloodlust'] + 1 : 1;
                 if (player.isPlayer) player.game.print(`Learned Bloodlust.  Congradulations, your skill is now: ${abilityLevels[player.abilities['bloodlust']]}`);
             }
-        })).interaction('list', async function () {
-            this.print("At the Cottage of Eldin we teach the following:");
-            this.print(" train newbie        | basic attack spell, low requirements");
-            this.print(" train bolt          | heat-seeking lightning bolt");
-            this.print(" train bloodlust     | increase strength for a short time");
-            this.print(" train shield        | a temporary shield protects you from attacks");
-            this.print(" train trance        | teaches trance spell (todo)");
-            this.print(" train flex          | teaches flex spell (todo)");
-            this.print(" train fire          | a blast of magical flame roasts your enemies");
-            this.print(" train blades        | cut your enemies to pieces with magical knives");
-            this.print(" train vanish        | become invisible! (todo)");
-            this.color(yellow)
-            this.print(" train powermaxout   | put all your magic into a single overwhelming blast");
-            this.color(blue)
-            this.print(" train conjure       | pull useful items out of thin air (todo)");
-            this.color(black)
-            this.print(" train magic         | increases magical power, enhances all spells");
-            this.print(" To see info on a spell type 'info [spellname]'");
-        }).interaction('transport', async function (player) {
+        })).interaction('transport', async function (player) {
             this.print("Goodbye!")
             await this.pause(1)
             player.relocate(this.game.find_location("Eldin's house"))
@@ -5143,13 +5125,7 @@ const characters = {
             this.print("It is absolutley free and restores you to maximum HP: type 'healme'");
         }).fightMove(
             actions.heal
-        ).interaction('list', async function (player) {
-            this.print("There are no classes offered here.")
-            if (player.flags.assistant) {
-                this.color(magenta)
-                this.print("Assistant -- Go south, that's where the classes are.");
-            }
-        }).interaction('train', async function (player) {
+        ).interaction('train', async function (player) {
             this.print("There are no classes offered here.")
             if (player.flags.assistant) {
                 this.color(magenta)

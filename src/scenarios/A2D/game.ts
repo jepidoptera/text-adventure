@@ -91,6 +91,14 @@ class A2D extends GameState {
             } };
         }
         await super.loadScenario(data);
+        // Keep the posted classes available even when the trainer has moved.
+        for (const room of this.find_all_locations([
+            "Ieadon's House", "Hideout of Mythin the Forester", "Eldin's Mountain Cottage",
+            "Eldfarl's Office", "Clerical Training Facilities"
+        ])) {
+            const readSign = room.actions.get('read sign');
+            if (readSign) room.actions.set('list', readSign);
+        }
         // Prokon's shop has a sign but no shopkeeper, including in existing saves.
         this.find_location("Prokon's Pet Store")?.addAction('sell', sellPet);
     }
