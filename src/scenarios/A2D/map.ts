@@ -3,6 +3,18 @@ import { Location } from "../../game/location.js"
 import { characters } from "./characters.js"
 import { landmarks } from "./landmarks.js"
 
+// The west garden looks like two rooms. Each lap advances to a new pair.
+// All east exits return to the ordinary garden, resetting the sequence.
+export const scarecrowGarden = {
+    402: { name: "Vegtable Garden", adjacent: { east: 15, south: 403 } },
+    403: { name: "Vegtable Garden", adjacent: { north: 404, east: 18 }, landmarks: [{ name: 'scarecrow' }] },
+    404: { name: "Vegtable Garden", adjacent: { east: 15, south: 405 } },
+    405: { name: "Vegtable Garden", adjacent: { north: 406, east: 18 }, landmarks: [{ name: 'scarecrow' }] },
+    406: { name: "Vegtable Garden", adjacent: { east: 15, south: 407 } },
+    407: { name: "Vegtable Garden", adjacent: { north: 16, east: 18, west: 408 }, landmarks: [{ name: 'scarecrow' }] },
+    408: { name: "Scarecrow Land", adjacent: { east: 17 } },
+};
+
 const scenario = {
     locations: {
         0: {
@@ -180,7 +192,7 @@ const scenario = {
         },
         17: {
             name: "Vegtable Garden",
-            adjacent: { 'north': 16, 'east': 18 },
+            adjacent: { 'north': 402, 'east': 18 },
             items: [{ name: 'satchel_of_peas' }],
             landmarks: [{ name: 'scarecrow' },
             ]
@@ -2535,6 +2547,7 @@ const scenario = {
             adjacent: { 'north': 398 },
             characters: [{ name: 'mino' }]
         },
+        ...scarecrowGarden,
         401: {
             name: "the void",
             adjacent: {}

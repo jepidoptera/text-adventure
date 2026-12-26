@@ -4,7 +4,7 @@ import { Buff, Character } from "../../game/character.js"
 import { Container, Item, ItemParams } from "../../game/item.js"
 import { items } from "./items.js"
 import { landmarks } from "./landmarks.js"
-import { locationTemplates, scenario } from "./map.js"
+import { locationTemplates, scenario, scarecrowGarden } from "./map.js"
 import { Player } from "./player.js"
 import { characters, clearEmissaryRoute, sellPet } from "./characters.js"
 import { BuffNames, getBuff, buffs } from "./buffs.js"
@@ -72,6 +72,24 @@ class A2D extends GameState {
     }
 
     override async loadScenario(data: Parameters<GameState['loadScenario']>[0]) {
+        const garden = data.locations[17];
+        if (garden?.name === 'Vegtable Garden' && !data.locations[402]) {
+            // Preserve the player's items and NPCs in pre-expansion saves.
+            data = { ...data, locations: {
+                ...data.locations, ...scarecrowGarden,
+                17: { ...garden, adjacent: { ...garden.adjacent, north: 402 } }
+            } };
+        }
+        // The original hidden garden had a two-room loop that masked the portal.
+        const opening = data.locations[407];
+        const land = data.locations[408];
+        if (land?.name === 'Scarecrow Land' && String(opening?.adjacent.north) === '406') {
+            data = { ...data, locations: {
+                ...data.locations,
+                407: { ...opening, adjacent: { ...opening.adjacent, north: 16 } },
+                408: { ...land, adjacent: { ...land.adjacent, east: 17 } }
+            } };
+        }
         await super.loadScenario(data);
         // Prokon's shop has a sign but no shopkeeper, including in existing saves.
         this.find_location("Prokon's Pet Store")?.addAction('sell', sellPet);

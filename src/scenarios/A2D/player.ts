@@ -47,6 +47,7 @@ class Player extends A2dCharacter {
     max_pets: number = 4;
     flags: {
         assistant: boolean,
+        foundScarecrowLand?: boolean,
         enemy_of_ierdale: boolean,
         enemy_of_orcs: boolean,
         murders: number,
@@ -331,7 +332,7 @@ class Player extends A2dCharacter {
             return this;
         }
         const location = this.game.find_location(locationName);
-        if (!location || !this.location) {
+        if (!location || !this.location || (location.name === 'Scarecrow Land' && !this.flags.foundScarecrowLand)) {
             this.print("I don't know that destination.");
         } else if (location === this.location) {
             this.print("You're already there.");
@@ -739,6 +740,7 @@ class Player extends A2dCharacter {
         await this.location?.exit(this, direction);
         if (this.location) this.exit(this.location);
         this.location = newLocation;
+        if (newLocation?.name === 'Scarecrow Land') this.flags.foundScarecrowLand = true;
         await newLocation?.enter(this);
         if (newLocation) this.enter(newLocation);
         for (let character of newLocation?.characters ?? []) {
