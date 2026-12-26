@@ -1,3 +1,4 @@
+import type { GameState } from "../../game/game.js";
 import { qbColors, black, darkwhite, colorDict } from "../../game/colors.js";
 import { randomChoice } from "../../game/utils.js";
 
@@ -22,3 +23,11 @@ function musicc$(n: number) {
 }
 
 export { musicc$ };
+export function defeatedOrcs(game: GameState) {
+    return game.flags.ierdale_victory ?? (game.flags.ierdale_mission === 'finished' &&
+        !game.characters.some(c => c.flags.invading && !c.dead));
+}
+
+export function gliderAvailable(game: GameState) {
+    return !game.flags.orc_mission && defeatedOrcs(game);
+}

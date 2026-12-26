@@ -1,3 +1,4 @@
+import { gliderAvailable } from "./utils.js";
 import { Landmark } from "../../game/location.js";
 import { Item, Container } from "../../game/item.js";
 import { black, blue, green, cyan, red, magenta, orange, darkwhite, gray, brightblue, brightgreen, brightcyan, brightred, brightmagenta, yellow, white, qbColors } from "../../game/colors.js"
@@ -19,7 +20,14 @@ const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
             text: text
         }).action('read sign', async function () {
             this.game.color(gray)
-            this.game.print(text)
+            // Strip stale rows from old saves before showing today's stock.
+            let message = this.text?.replace(/^ *[|] hang glider +- .*\n/gm, '');
+            if (message && gliderAvailable(game)) {
+                message = message
+                    .replace(' | wishbone         - 45 gp |', '$&\n | hang glider      - 350 gp|')
+                    .replace('| camera - 65 gp              |', '$&\n| hang glider - 350 gp        |');
+            }
+            this.game.print(message)
         })
     },
     towering_tree(game: GameState): Landmark {

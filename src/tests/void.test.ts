@@ -126,3 +126,45 @@ test('repeat climbs skip the challenge and the second prompt', async () => {
     expect(player.location?.key).toBe(tree.key);
     expect(game.getKey).toHaveBeenCalledTimes(1);
 });
+
+test.each(['gerard', 'doo_dad_man'])('%s sells a usable glider for the posted 350 GP', async key => {
+    const { game, player, tree } = await setup();
+    const seller = game.find_character(key)!;
+    const print = game.print = jest.fn();
+    await player.relocate(seller.location);
+    const sign = seller.location!.landmarks.find(l => l.name === 'sign')!;
+    const buy = () => player.execute({ command: 'buy hang glider', time: 10 });
+    player.removeItem('gold', player.itemCount('gold'));
+    await player.giveItem('gold', 350);
+    game.flags.ziatos = true;
+    // Old saves can include both a stale price and a physical glider.
+    if (key === 'doo_dad_man') await seller.giveItem('hang_glider');
+    else sign.text = '| hang glider - 50 gp         |\n' + sign.text;
+    for (const [mission, victory, orcs] of [['', false, false], ['finished', false, false], ['finished', true, true]] as const) {
+        game.flags.ierdale_mission = mission;
+        game.flags.ierdale_victory = victory;
+        game.flags.orc_mission = orcs;
+        print.mockClear();
+        await player.execute({ command: 'read sign', time: 10 });
+        expect(print).not.toHaveBeenCalledWith(expect.stringContaining('hang glider'));
+        await buy();
+        expect(player.has('hang glider')).toBe(false);
+        expect(player.itemCount('gold')).toBe(350);
+    }
+    game.flags.orc_mission = false;
+    print.mockClear();
+    await player.execute({ command: 'read sign', time: 10 });
+    expect(print).toHaveBeenCalledWith(expect.stringMatching(/hang glider +- 350 gp/));
+    expect(print.mock.calls.flat().join(' ').match(/hang glider/g)).toHaveLength(1);
+    player.removeItem('gold', 1);
+    await buy();
+    expect(player.has('hang glider')).toBe(false);
+    expect(player.itemCount('gold')).toBe(349);
+    await player.giveItem('gold', 1);
+    await buy();
+    expect(player.itemCount('gold')).toBe(0);
+    expect(player.itemCount('hang glider')).toBe(1);
+    await player.relocate(tree);
+    await player.execute({ command: 'jump void', time: 10 });
+    expect(player.location?.name).toBe('The Void');
+});

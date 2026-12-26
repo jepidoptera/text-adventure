@@ -4,7 +4,7 @@ import { Character, CharacterParams, pronouns, DamageTypes, damageTypesList } fr
 import { Player } from "./player.js";
 import { Item, AttackDescriptors } from "../../game/item.js";
 import { plural, singular, caps, randomChoice, lineBreak, highRandom, findClosestMatch } from "../../game/utils.js";
-import { musicc$ } from "./utils.js";
+import { musicc$, defeatedOrcs, gliderAvailable } from "./utils.js";
 import { black, blue, green, cyan, red, magenta, orange, darkwhite, gray, brightblue, brightgreen, brightcyan, brightred, brightmagenta, yellow, white, qbColors } from "../../game/colors.js"
 import { GameState } from "../../game/game.js";
 import { A2D } from "./game.js";
@@ -22,6 +22,15 @@ interface A2dCharacterParams extends CharacterParams {
 const tribe_name: { [key: string]: string } = {
     'orcs': 'Grobin',
     'ierdale': 'Ierdale'
+}
+
+async function sellGlider(this: A2dCharacter, player: Character) {
+    if (!gliderAvailable(this.game)) {
+        this.color(black);
+        this.print("That is not for sale here.");
+        return;
+    }
+    await actions.buy.call(this, player, 'hang glider', this.game.addItem({ name: 'hang_glider' }));
 }
 
 const ierdaleMilitary = new Set([
@@ -671,10 +680,10 @@ const actions = {
             }
         }
     },
-    buy: async function (this: A2dCharacter, character: Character, itemName: string) {
+    buy: async function (this: A2dCharacter, character: Character, itemName: string, stock?: Item) {
         this.color(black)
         itemName = itemName.toLowerCase().trim();
-        let item = this.item(itemName);
+        let item = stock ?? this.item(itemName);
         if (!item) item = this.item(singular(itemName));
         let quantity = 1
         if (!item) {
@@ -2117,11 +2126,12 @@ const characters = {
             flags: { enemy_of_ierdale: true },
         }).dialog(async function (player: Character) {
             if (!this.game.flags.ieadon) {
+                if (!gliderAvailable(this.game)) return;
                 this.print("A hang glider is nice... for gliding from high places.");
             } else {
                 this.print("Try out my newest invention... the PORTAL DETECTOR!");
             }
-        }).onAttack(
+        }).interaction('buy hang glider', sellGlider).onAttack(
             actions.declare_war
         ).fightMove(
             actions.call_help('orcish_soldier')
@@ -2253,7 +2263,7 @@ const characters = {
             attackVerb: 'club',
             fight_description: 'doo-dad man',
             pronouns: pronouns.male,
-        }).dialog(async function (player: Character) {
+        }).interaction('buy hang glider', sellGlider).dialog(async function (player: Character) {
             this.print("Want some doo-dads?  They're really neat!");
         }).onAttack(async function (attacker) {
             if (attacker.isPlayer && attacker.flags.orc_pass) {
@@ -5210,8 +5220,7 @@ const characters = {
                 char.enemies = char.enemies.filter(e => e != this.game.player.name)
             }
             this.game.addCharacter({ key: 'biadon', location: 78 })
-            this.game.find_character('ieadon')?.relocate(this.game.find_location('the void'))
-            this.game.find_character('doo dad man')?.giveItem('hang_glider')
+            await this.game.find_character('ieadon')?.relocate(this.game.find_location('the void'))
             await this.pause(10)
             this.color(black, black)
             this.game.clear()

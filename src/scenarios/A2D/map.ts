@@ -2365,7 +2365,6 @@ const scenario = {
                     "|                             |",
                     "| telescope - 25 gp           |",
                     "| camera - 65 gp              |",
-                    "| hang glider - 50 gp         |",
                     "|                             |",
                     "| NEW - portal detector...    |",
                     "|          only 265 gp!!!     |",
