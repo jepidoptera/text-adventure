@@ -5317,6 +5317,28 @@ const characters = {
             armor: { blunt: 32000 },
             respawns: false,
         }).dialog(async function (player: Character) {
+            if (this.game.flags.ierdale_mission === 'finished') {
+                if (!this.flags.deferredVoidDirections) {
+                    this.print("My brother does not want to be found.");
+                    this.print("He's gone as far as to leave this world completely.");
+                    this.print("Ieadon is hiding in a mysterious place known as ", 1);
+                    this.color(red);
+                    this.print('"THE VOID"');
+                    this.color(black);
+                    this.print("This place is not reached by walking from anywhere on the map.");
+                    this.print("In fact, there is only one way to get there.");
+                    this.print("Do you want to hear it? [y/n]");
+                    if (await this.getKey(['y', 'n']) === 'n') {
+                        this.flags.deferredVoidDirections = true;
+                        this.print("All right then! Talk to me again and I will tell you.");
+                        return;
+                    }
+                }
+                this.print("Climb to the top of the highest tree in the world, carrying a hang glider.");
+                this.print('From the top of this tree, type "jump void" to dive into the infernal void.');
+                this.print("Good luck!");
+                return;
+            }
             this.print("Hehehehehe.");
             this.print("Me, holding The Ring of Ultimate Power???  Kahahaha.");
             this.print("You poor fool, my BROTHER holds the ring!!!");

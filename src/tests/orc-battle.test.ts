@@ -119,6 +119,35 @@ test.each([
     expect(print.mock.calls[0][0].replace(/\s+/g, ' ')).toContain(clue);
 });
 
+test.each(['y', 'n'])('Biadon gives Void directions after the Ierdale mission (answer %s)', async answer => {
+    const game = await battlefield();
+    const player = game.player = new Player('observer', 'spellcaster', game);
+    const biadon = game.addCharacter({ key: 'biadon', location: '2' })!;
+    const print = biadon.print = jest.fn();
+    const getKey = biadon.getKey = jest.fn().mockResolvedValue(answer);
+    game.flags.ierdale_mission = 'yes';
+    await biadon.talk(player);
+    expect(print).toHaveBeenCalledWith('Hehehehehe.');
+    expect(getKey).not.toHaveBeenCalled();
+    print.mockClear();
+    game.flags.ierdale_mission = 'finished';
+    await biadon.talk(player);
+    expect(print.mock.calls[0][0]).toBe('My brother does not want to be found.');
+    expect(print.mock.calls[1][0]).toBe("He's gone as far as to leave this world completely.");
+    expect(print).toHaveBeenCalledWith('"THE VOID"');
+    if (answer === 'n') {
+        expect(print).toHaveBeenLastCalledWith('All right then! Talk to me again and I will tell you.');
+        expect(print).not.toHaveBeenCalledWith(expect.stringContaining('jump void'));
+        print.mockClear();
+        await biadon.talk(player);
+        expect(print).toHaveBeenCalledTimes(3);
+    }
+    expect(getKey).toHaveBeenCalledTimes(1);
+    expect(print).toHaveBeenCalledWith(expect.stringContaining('carrying a hang glider'));
+    expect(print).toHaveBeenCalledWith(expect.stringContaining('"jump void"'));
+    expect(print).toHaveBeenLastCalledWith('Good luck!');
+});
+
 test('a dead ally is never dispatched', async () => {
     const game = await battlefield();
     const caller = game.addCharacter({ key: 'security_guard', location: '3' })!;
