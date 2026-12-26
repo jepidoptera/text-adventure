@@ -827,8 +827,15 @@ class Player extends A2dCharacter {
         this.print(Array.from(this.location?.adjacent?.keys() ?? []).join(', '))
     }
 
-    async heal() {
+    async heal(target = '') {
         this.color(black)
+        const name = target.trim().toLowerCase();
+        if (name && (/^(my )?pets?$/.test(name) || this.pets.some(pet =>
+            pet.name.toLowerCase() === name || pet.key === name || pet.key.endsWith(` ${name}`) || pet.aliases.includes(name)
+        ))) {
+            this.print("Your veterinary skills are lacking.");
+            return;
+        }
         const healed = Math.min(this.healing, this.max_hp - this.hp, this.sp);
         if (healed == 0) {
             if (this.sp == 0) this.print("You are too weak!");

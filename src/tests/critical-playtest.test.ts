@@ -254,3 +254,23 @@ test('sleep preserves a save lock through reapplication and a serialized reload'
     await player.getBuff('sleep')!.turn();
     expect(player.disabledCommands).toEqual({});
 });
+
+test('healing a pet gives veterinary feedback without healing the player or spending SP', async () => {
+    const { player, game } = await setup();
+    const pet = game.addCharacter({ key: 'vicious wolf', name: 'Blue Moon', location: '1' })!;
+    await player.addPet(pet);
+    await player.addPet(game.addCharacter({ key: 'attack dog', name: 'Flint', location: '1' }));
+    pet.hp = 7;
+    player.hp = player.max_hp - 5;
+    const { hp, sp } = player;
+    const print = player.print = jest.fn();
+    for (const command of ['heal blue moon', 'heal wolf', 'heal vicious wolf', 'heal dog', 'heal attack dog', 'heal pets', 'heal my pet']) {
+        print.mockClear();
+        await player.execute({ command, time: 10 });
+        expect(print.mock.calls).toEqual([['Your veterinary skills are lacking.']]);
+        expect([player.hp, player.sp, pet.hp]).toEqual([hp, sp, 7]);
+    }
+    await player.execute({ command: 'heal', time: 10 });
+    expect(player.hp).toBeGreaterThan(hp);
+    expect(player.sp).toBeLessThan(sp);
+});
