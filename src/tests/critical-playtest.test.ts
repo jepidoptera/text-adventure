@@ -149,7 +149,8 @@ test.each(['bat', 'none', 'absent'])('lute drains only Sift with target case %s'
     const sift = mode === 'absent' ? null : game.addCharacter({ key: 'sift', location: player.location! })!;
     const target = mode === 'none' ? null : bat;
     player.attackTarget = target;
-    player.giveItem('lute_de_lumonate');
+    if (mode === 'none') game.addItem({ name: 'lute_de_lumonate', container: player.location! });
+    else await player.giveItem('lute_de_lumonate');
     await player.execute({ command: 'play lute', time: 10 });
     expect(player.attackTarget).toBe(target);
     expect(bat.buffs['power drain']).toBeUndefined();
@@ -157,4 +158,57 @@ test.each(['bat', 'none', 'absent'])('lute drains only Sift with target case %s'
         expect(sift.buffs['power drain']).toBeDefined();
         expect(sift.modify_outgoing_damage(100, 'sharp')).toBeCloseTo(40);
     }
+});
+
+test('eat draws from carried food first and then the room, even at capacity', async () => {
+    const { game, player } = await setup();
+    game.pause = jest.fn();
+    const room = player.location!;
+    await player.giveItem('chicken_leg', 2);
+    await player.giveItem('mace', 100);
+    expect(player.inventoryWeight).toBeGreaterThan(player.max_carry);
+    game.addItem({ name: 'chicken_leg', quantity: 4, container: room });
+    player.hunger = 70;
+    await player.consume('chicken leg', 'eat');
+    expect(player.itemCount('chicken leg')).toBe(1);
+    expect(room.count('chicken leg')).toBe(4);
+    await player.consume('4 chicken legs', 'eat');
+    expect(player.itemCount('chicken leg')).toBe(0);
+    expect(room.count('chicken leg')).toBe(1);
+    expect(player.hunger).toBe(20);
+    await player.consume('5 chicken legs', 'eat');
+    expect(room.count('chicken leg')).toBe(0);
+    expect(player.hunger).toBe(10);
+});
+
+test('drink and plural eat prompts consume only the selected floor items', async () => {
+    const { game, player, input } = await setup();
+    const room = player.location!;
+    game.pause = jest.fn();
+    game.addItem({ name: 'keg_of_wine', container: room });
+    await player.removeItem('side of meat');
+    game.addItem({ name: 'side of meat', quantity: 3, container: room });
+    player.mp = 0;
+    await player.consume('keg of wine', 'drink');
+    expect(player.mp).toBe(player.max_mp);
+    expect(room.has('keg of wine')).toBe(false);
+    input.mockResolvedValueOnce('2');
+    await player.consume('sides of meat', 'eat');
+    expect(room.count('side of meat')).toBe(1);
+    expect(player.has('side of meat')).toBe(false);
+});
+
+test('using a dropped earth potion only spends one on success', async () => {
+    const { game, player } = await setup();
+    game.pause = jest.fn();
+    const room = player.location!;
+    await player.giveItem('earth potion', 2);
+    await player.drop('2 earth potions');
+    await player.consume('earth potion', 'use');
+    expect(room.count('earth potion')).toBe(2);
+    game.addLandmark('slash_in_the_earth', room);
+    await player.consume('earth potion', 'use');
+    expect(game.flags.crevasse).toBe(true);
+    expect(room.count('earth potion')).toBe(1);
+    expect(player.has('earth potion')).toBe(false);
 });

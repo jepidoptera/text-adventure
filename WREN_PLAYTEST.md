@@ -317,3 +317,4 @@ Hidden Track - The four thieves at the hideout dropped a flail, dagger, whip and
 - Scarecrow Land. From the southwest garden walk north/south three times, then west. The east exits reset the route. After Ieadon both Gerard and the doo-dad man sell a reusable portal detector for 265 GP. It compares each exit with the shortest path back. Tested legacy garden and victory saves.
 - Fixed #85. In all four training rooms and Eldfarl's office, list now uses the same command as read sign. Verified the output in each room.
 - Fixed #98. Hens, roosters and cows retry once a minute while any living goblin occupies their own respawn room. Existing food piles are unchanged.
+- Fixed #09. Eat, drink, use and custom item commands work on room items. Counted meals use inventory first, then the floor stack. Failed earth potion use preserves the item.

@@ -528,12 +528,12 @@ class Player extends A2dCharacter {
                 return
             }
         }
-        // see if any items can handle the command
-        verb = Array.from(this.items.map(item => Array.from(item.actions.keys())).flat() || []).filter(
+        // Custom item commands (such as play lute) also work from the floor.
+        const available = [...this.items, ...(this.location?.items ?? [])];
+        verb = available.flatMap(item => Array.from(item.actions.keys())).filter(
             key => command == key || command.startsWith(`${key} `)
         ).sort((a, b) => b.length - a.length)[0] ?? command;
-        for (let item of this.items) {
-            // verb = Array.from(item.actions.keys() || []).filter(key => command.startsWith(key)).sort((a, b) => b.length - a.length)[0] ?? command;
+        for (const item of available) {
             if (item.actions.has(verb)) {
                 let args = command.slice(verb.length).trim();
                 await item.getAction(verb)?.(this, args);
@@ -1104,26 +1104,22 @@ class Player extends A2dCharacter {
     }
 
     async consume(itemName: string, verb: 'eat' | 'drink' | 'use') {
-        let item = this.item(itemName);
-        let howmany = 1;
-        if (!item) {
-            // see if they included a number
-            howmany = parseInt(itemName.split(' ')[0]);
-            if (howmany) {
-                item = this.item(singular(itemName.split(' ').slice(1).join(' ')));
-                if (!item) { item = this.item(itemName.split(' ').slice(1).join(' ')) }
-            } else {
-                item = this.item(singular(itemName));
-                if (item) {
-                    this.print("How many?")
-                    howmany = parseInt(await this.input())
-                    if (isNaN(+howmany)) {
-                        this.print("That's not a number.")
-                        return;
-                    }
-                }
+        const room = this.location;
+        const find = (name: string) => this.item(name) ?? room?.item(name);
+        const counted = itemName.trim().match(/^(\d+)\s+(.+)$/);
+        const name = counted?.[2] ?? itemName.trim();
+        const item = find(name) ?? find(singular(name));
+        let howmany = counted ? Number(counted[1]) : 1;
+        if (item && !counted && item.name !== name) {
+            this.print("How many?");
+            const input = (await this.input()).trim();
+            if (!/^\d+$/.test(input)) {
+                this.print("That's not a number.");
+                return;
             }
+            howmany = Number(input);
         }
+        if (!Number.isSafeInteger(howmany) || howmany < 1) return;
         if (!item) {
             this.color(gray)
             this.print("You don't have that.")
@@ -1134,11 +1130,13 @@ class Player extends A2dCharacter {
                 await item.use(this);
                 return;
             }
-            howmany = Math.min(howmany, item.quantity);
             for (let i = 0; i < howmany; i++) {
+                const source = this.inventory.has(item.name) ? this.inventory : room;
+                const portion = source?.item(item.name);
+                if (!source || !portion || this.location !== room) break;
                 if (i > 0) await this.game.pause(0.1);
-                await item[verb](this);
-                this.removeItem(item, 1);
+                await portion[verb](this);
+                source.remove(portion, 1);
                 if (this.dead) return;
                 this.color(orange)
                 this.print(`${item.name} was consumed.`)
