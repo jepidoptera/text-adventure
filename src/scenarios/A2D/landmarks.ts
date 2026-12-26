@@ -38,7 +38,8 @@ const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
                 }
                 this.game.pause(2)
                 this.game.print("You reach the top and look out. The world spreads before you.")
-                player.relocate(player.game.find_location("the top of the tree"))
+                await player.relocate(player.game.find_location("the top of the tree"))
+                return;
             }
             this.game.print("You begin climbing the tree.")
             await this.game.pause(1.8)
@@ -72,7 +73,8 @@ const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
                     this.game.print("Your intestines feel as if they jumped into your throat and were strangling")
                     this.game.print("you from within.  Standing before you is...")
                     await this.game.pause(4)
-                    player.relocate(player.game.find_location("the top of the tree"))
+                    player.game.flags.turlin = true;
+                    await player.relocate(player.game.find_location("the top of the tree"))
                 } else {
                     // Crash Caboom
                     this.game.print("You are almost there...  You gasp")

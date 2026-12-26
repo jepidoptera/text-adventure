@@ -110,3 +110,19 @@ test.each(['enter portal', 'use portal'])('Void prevents saves until %s after a 
     await player.saveGame();
     expect(save).toHaveBeenCalledTimes(1);
 });
+
+test('repeat climbs skip the challenge and the second prompt', async () => {
+    const { game, player, tree } = await setup();
+    const base = game.find_location('64');
+    game.getKey = jest.fn().mockResolvedValue('y');
+    player.base_stats.strength = 50;
+    await player.relocate(base);
+    await player.execute({ command: 'climb tree', time: 10 });
+    expect(game.flags.turlin).toBe(true);
+    expect(player.location?.key).toBe(tree.key);
+    await player.relocate(base);
+    player.base_stats.strength = 1;
+    await player.execute({ command: 'climb tree', time: 10 });
+    expect(player.location?.key).toBe(tree.key);
+    expect(game.getKey).toHaveBeenCalledTimes(1);
+});
