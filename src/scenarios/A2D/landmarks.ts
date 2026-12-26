@@ -246,6 +246,11 @@ const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
     },
     glowing_portal(game: GameState): Landmark {
         async function enter(player: Player) {
+            if (!player.has('ring of ultimate power')) {
+                game.color(black);
+                game.print("You bump into the portal like a brick wall. It won't let you through! Are you forgetting something?");
+                return;
+            }
             const town = game.find_location('Center of Town');
             if (!town) return;
             player.flags.path = [];

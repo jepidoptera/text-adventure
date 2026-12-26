@@ -4642,6 +4642,11 @@ const characters = {
         })).onDeath(async function (killer) {
             const player = this.game.player;
             if (!player || (killer !== player && !player.pets.includes(killer))) return;
+            const ring = this.item('ring of ultimate power');
+            if (ring) {
+                await this.removeItem(ring);
+                await player.giveItem(ring);
+            }
             this.game.flags.ieadon = true;
             player.enableCommands(['save']);
             if (this.location?.name === 'the end') {

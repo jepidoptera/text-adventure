@@ -56,3 +56,57 @@ test.each(['jump void', 'cheat void'])('%s keeps the original Ieadon and starts 
     expect(boss.hasTimer('attack')).toBeTruthy();
     expect(player.fighting).toBe(true);
 });
+
+test.each(['enter portal', 'use portal'])('Void prevents saves until %s after a pet wins', async command => {
+    const { game, player, boss, tree } = await setup();
+    await player.relocate(tree);
+    await player.giveItem('hang_glider');
+    const save = jest.spyOn(game, '_save');
+    await player.execute({ command: 'jump void', time: 10 });
+    await player.saveGame();
+    await game.save();
+    const end = game.find_location('the end')!;
+    await player.relocate(end);
+    expect(end.actions.has(command)).toBe(false);
+    await player.saveGame();
+    const pet = game.addCharacter({ key: 'wolf', location: end })!;
+    await player.addPet(pet);
+    await boss.die(pet);
+    expect(game.flags.ieadon).toBe(true);
+    const ring = 'ring of ultimate power';
+    expect(end.has(ring)).toBe(false);
+    expect(end.has('glory blade')).toBe(true);
+    expect(player.itemCount(ring)).toBe(1);
+    expect(player.abilities.powermaxout).toBeGreaterThanOrEqual(7);
+    await player.saveGame();
+    expect(save).not.toHaveBeenCalled();
+    expect(end.landmarks.map(l => l.description)).toContain('A Glowing Portal');
+    const print = game.print = jest.fn();
+    player.flags.assistant = true;
+    assistant(player);
+    expect(print).toHaveBeenCalledWith("Assistant -- type 'enter portal' to go back to town.");
+    for (const inspect of ['look portal', 'examine portal']) {
+        print.mockClear();
+        await player.execute({ command: inspect, time: 10 });
+        expect(print).toHaveBeenCalledWith("Through the portal's swirling center you can see a dim view of the center of Ierdale.");
+        expect(print).toHaveBeenCalledWith("Type 'use portal' or 'enter portal' to go back.");
+        expect(player.location?.key).toBe(end.key);
+    }
+    await player.drop(ring);
+    expect(end.has(ring)).toBe(true);
+    await player.execute({ command, time: 10 });
+    expect(print).toHaveBeenCalledWith("You bump into the portal like a brick wall. It won't let you through! Are you forgetting something?");
+    expect(player.location?.key).toBe(end.key);
+    await player.get(ring);
+    if (command === 'use portal') {
+        await player.equip(ring, 'ring');
+        expect(player.hasEquipped(ring)).toBe(true);
+    }
+    await player.execute({ command, time: 10 });
+    expect(player.location?.name).toBe('Center of Town');
+    expect(player.has(ring)).toBe(true);
+    expect(player.location?.actions.has(command)).toBe(false);
+    expect(pet.location?.key).toBe(player.location?.key);
+    await player.saveGame();
+    expect(save).toHaveBeenCalledTimes(1);
+});
