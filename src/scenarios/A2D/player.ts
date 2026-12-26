@@ -1,4 +1,4 @@
-import { Location } from "../../game/location.js"
+import { Location, findPath } from "../../game/location.js"
 import { Item } from "../../game/item.js"
 import { Character, BaseStats, Buff, DamageTypes, damageTypesList } from "../../game/character.js"
 import { A2dCharacter } from "./characters.js"
@@ -736,6 +736,7 @@ class Player extends A2dCharacter {
     }
 
     async relocate(newLocation: Location | null, direction?: string) {
+        const moved = !!this.location && this.location !== newLocation;
         this.justMoved = true;
         await this.location?.exit(this, direction);
         if (this.location) this.exit(this.location);
@@ -743,6 +744,7 @@ class Player extends A2dCharacter {
         if (newLocation?.name === 'Scarecrow Land') this.flags.foundScarecrowLand = true;
         await newLocation?.enter(this);
         if (newLocation) this.enter(newLocation);
+        if (moved && newLocation && this.has('portal detector')) this.scanForPortals(newLocation);
         for (let character of newLocation?.characters ?? []) {
             if (character !== this) {
                 await this.encounter(character);
@@ -753,6 +755,21 @@ class Player extends A2dCharacter {
             pet.relocate(newLocation);
         }
         this.justMoved = false;
+    }
+
+    private scanForPortals(room: Location) {
+        let discrepancy = 0;
+        for (const next of room.adjacent.values()) {
+            if (next === room || Array.from(next.adjacent.values()).includes(room)) continue;
+            // Ignore crowds and combat. Only count actual return paths.
+            const back = findPath(next, room).length;
+            if (back > 1) discrepancy += back - 1;
+        }
+        if (discrepancy > 0) {
+            this.color(brightblue);
+            this.print(`portal detected! (${discrepancy})`);
+            this.color(black);
+        }
     }
 
     async encounter(character: Character) {

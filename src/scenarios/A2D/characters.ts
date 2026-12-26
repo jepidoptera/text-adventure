@@ -31,6 +31,15 @@ function reportIeadonSearch(speaker: Character, player: Character) {
     return true;
 }
 
+async function sellDetector(this: A2dCharacter, player: Character) {
+    if (!this.game.flags.ieadon) {
+        this.color(black);
+        this.print("That is not for sale here.");
+        return;
+    }
+    await actions.buy.call(this, player, 'portal detector', this.game.addItem({ name: 'portal_detector' }));
+}
+
 async function sellGlider(this: A2dCharacter, player: Character) {
     if (!gliderAvailable(this.game)) {
         this.color(black);
@@ -2183,7 +2192,7 @@ const characters = {
             } else {
                 this.print("Try out my newest invention... the PORTAL DETECTOR!");
             }
-        }).interaction('buy hang glider', sellGlider).onAttack(
+        }).interaction('buy portal detector', sellDetector).interaction('buy hang glider', sellGlider).onAttack(
             actions.declare_war
         ).fightMove(
             actions.call_help('orcish_soldier')
@@ -2315,8 +2324,8 @@ const characters = {
             attackVerb: 'club',
             fight_description: 'doo-dad man',
             pronouns: pronouns.male,
-        }).interaction('buy hang glider', sellGlider).onEncounter(async function (player) {
-            if (!player.isPlayer || !gliderAvailable(this.game)) return;
+        }).interaction('buy portal detector', sellDetector).interaction('buy hang glider', sellGlider).onEncounter(async function (player) {
+            if (!player.isPlayer || !(this.game.flags.ieadon || gliderAvailable(this.game))) return;
             this.color(magenta);
             this.print("doo-dad man -- psst - I have something for you.");
             this.color(black);

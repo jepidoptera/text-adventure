@@ -27,6 +27,11 @@ const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
                     .replace(' | wishbone         - 45 gp |', '$&\n | hang glider      - 350 gp|')
                     .replace('| camera - 65 gp              |', '$&\n| hang glider - 350 gp        |');
             }
+            if (game.flags.ieadon) {
+                message = message?.replace(' | wishbone         - 45 gp |', '$&\n | portal detector  - 265 gp|');
+            } else {
+                message = message?.replace('| NEW - portal detector...    |\n|          only 265 gp!!!     |\n', '');
+            }
             this.game.print(message)
         })
     },
