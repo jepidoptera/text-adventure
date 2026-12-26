@@ -4644,6 +4644,9 @@ const characters = {
             if (!player || (killer !== player && !player.pets.includes(killer))) return;
             this.game.flags.ieadon = true;
             player.enableCommands(['save']);
+            if (this.location?.name === 'the end') {
+                this.game.addLandmark('glowing_portal', this.location);
+            }
             this.print("Ieadon is defeated, and the new holder of the ultimate ring is... you!");
         }).interaction('train', async function (player) {
             this.color(black)

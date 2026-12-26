@@ -1,3 +1,4 @@
+import { assistant } from '../scenarios/A2D/assistant.js';
 import { A2D } from '../scenarios/A2D/game.js';
 import { scenario } from '../scenarios/A2D/map.js';
 import { Player } from '../scenarios/A2D/player.js';

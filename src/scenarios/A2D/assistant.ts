@@ -21,6 +21,10 @@ class Hint {
 
 const hintParams: hintParameters[] = [
     {
+        name: 'glowing portal',
+        text: ["type 'enter portal' to go back to town."],
+        condition: player => !!player.location?.landmarks.some(l => l.key === 'glowing_portal')
+    }, {
         name: 'go east',
         text: ["Go east to learn about the plot."],
         condition: (player: Player) => player.location?.key == '1' && !player.game.flags.cleric

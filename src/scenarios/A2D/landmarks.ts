@@ -244,6 +244,27 @@ const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
             description: "A Towering Sandstone Spire"
         })
     },
+    glowing_portal(game: GameState): Landmark {
+        async function enter(player: Player) {
+            const town = game.find_location('Center of Town');
+            if (!town) return;
+            player.flags.path = [];
+            await player.relocate(town);
+        }
+        async function examine() {
+            game.color(black);
+            game.print("Through the portal's swirling center you can see a dim view of the center of Ierdale.");
+            game.print("Type 'use portal' or 'enter portal' to go back.");
+        }
+        return new Landmark({
+            game,
+            name: 'A Glowing Portal',
+            description: 'A Glowing Portal'
+        }).action('enter portal', enter)
+          .action('use portal', enter)
+          .action('look portal', examine)
+          .action('examine portal', examine);
+    },
     portal_stone(game: GameState): Landmark {
         return new Landmark({
             game: game,
