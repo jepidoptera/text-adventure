@@ -6,7 +6,7 @@ import { items } from "./items.js"
 import { landmarks } from "./landmarks.js"
 import { locationTemplates, scenario } from "./map.js"
 import { Player } from "./player.js"
-import { characters, clearEmissaryRoute } from "./characters.js"
+import { characters, clearEmissaryRoute, sellPet } from "./characters.js"
 import { BuffNames, getBuff, buffs } from "./buffs.js"
 import { black, blue, green, cyan, red, magenta, orange, darkwhite, gray, brightblue, brightgreen, brightcyan, brightred, brightmagenta, yellow, white, qbColors, colorDict } from "../../game/colors.js"
 
@@ -69,6 +69,12 @@ class A2D extends GameState {
         introStr += `\n                                     <black>DELUX\n`
         introStr += `                               <gray>>Special Edition<`
         this.print(introStr)
+    }
+
+    override async loadScenario(data: Parameters<GameState['loadScenario']>[0]) {
+        await super.loadScenario(data);
+        // Prokon's shop has a sign but no shopkeeper, including in existing saves.
+        this.find_location("Prokon's Pet Store")?.addAction('sell', sellPet);
     }
 
     async start(): Promise<void> {

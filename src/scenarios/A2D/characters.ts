@@ -780,6 +780,41 @@ const actions = {
     }
 }
 
+const petPrices: Partial<Record<CharacterNames, number>> = {
+    weasel: 70,
+    'small dog': 50,
+    'attack dog': 150,
+    'vicious wolf': 350,
+    tiger: 950,
+    pigeon: 20,
+    falcon: 50,
+    owl: 250,
+};
+
+export async function sellPet(player: Character, name: string) {
+    if (!(player instanceof Player)) return;
+    const requested = name.trim().toLowerCase();
+    const pet = player.pets.find(p => p.name.toLowerCase() === requested);
+    if (!requested || !pet || pet.dead || pet.leader !== player || pet.location !== player.location) {
+        player.print("You don't have that.");
+        return;
+    }
+    const species = pet.key === 'dog' ? 'small dog' : pet.key;
+    const price = petPrices[species as CharacterNames];
+    if (!price) {
+        player.print('no.');
+        return;
+    }
+    const payment = Math.floor(price / 2);
+    player.pets = player.pets.filter(p => p !== pet);
+    pet.leader = '';
+    pet.clear_actions();
+    pet.clear_timers();
+    await pet.relocate(null);
+    await player.giveItem('gold', payment);
+    player.print(`ka-ching! +${payment} = ${player.itemCount('gold')}`);
+}
+
 const characters = {
     player(game: GameState) {
         return new A2dCharacter({
@@ -4277,24 +4312,6 @@ const characters = {
     },
 
     orkin_the_animal_trainer(game: GameState) {
-        const petPrices: Partial<{ [key in CharacterNames]: number }> = {
-            "weasel": 70,
-            // "white weasel",
-            // "hunting weasel",
-            // "hamster",
-            "small dog": 50,
-            // "hunting dog",
-            // "high bred dog",
-            "attack dog": 150,
-            // "red wolf",
-            // "dark wolf",
-            "vicious wolf": 350,
-            "tiger": 950,
-            "pigeon": 20,
-            "falcon": 50,
-            // "hunting falcon": 130,
-            "owl": 250,
-        }
         return new A2dCharacter({
             game: game,
             key: 'Orkin the animal trainer',
@@ -4345,7 +4362,7 @@ const characters = {
                     }
                 }
             }
-        }).interaction('list', async function (player) {
+        }).interaction('sell', sellPet).interaction('list', async function (player) {
             this.print("Orkin sells the following animals:");
             for (const pet of Object.keys(petPrices)) {
                 this.print(` ${pet} - ${petPrices[pet as CharacterNames]}gp`);
