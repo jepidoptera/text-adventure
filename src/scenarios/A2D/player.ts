@@ -2081,6 +2081,10 @@ class Player extends A2dCharacter {
     }
 
     async saveGame() {
+        if (this.game.inVoid) {
+            this.print('no.');
+            return;
+        }
         this.color(black)
         await this.game.save();
         this.print('Game saved.')

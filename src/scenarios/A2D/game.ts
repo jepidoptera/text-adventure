@@ -230,6 +230,15 @@ class A2D extends GameState {
         clearInterval(this.respawnInterval);
     }
 
+    get inVoid() {
+        const room = this.player?.location?.name.toLowerCase();
+        return room === 'the void' || room === 'the end';
+    }
+
+    override async save() {
+        if (!this.inVoid) await super.save();
+    }
+
     async load(saveName: string): Promise<boolean> {
         const previousSave = this.saveName;
         const gamestate = await this._load(saveName) as any;
