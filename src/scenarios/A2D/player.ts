@@ -1703,7 +1703,7 @@ class Player extends A2dCharacter {
         // who else wants some??
         console.log('enemies remaining', enemies_remaining?.map(char => char.name))
         if (enemies_remaining?.length) {
-            await this.getKey();
+            await this.getKey(undefined, 'press any key...');
             // group them by name and list them
             this.print(printCharacters({ characters: enemies_remaining, capitalize: true }), 1);
             console.log('-----------------', this.name, 'continutes to fight', printCharacters({ characters: enemies_remaining, capitalize: true }))

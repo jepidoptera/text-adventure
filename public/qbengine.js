@@ -7,6 +7,7 @@ let cursor = { x: 0, y: 0 };
 let screenBuffer = Array.from({ length: rows }, () => Array(cols).fill({ char: ' ', fg: currentColor.fg, bg: currentColor.bg }));
 const lineHistory = [];
 let offset = 0;
+let keyPrompt = '';
 function scrollByLines(delta) {
     offset = Math.max(0, Math.min(lineHistory.length, offset + delta));
     displayElement.classList.toggle('scrollback-mode', offset > 0);
@@ -115,6 +116,10 @@ function renderScreen() {
     const visible = offset ? lineHistory.slice(start, start + rows)
         .concat(screenBuffer.slice(0, Math.max(0, rows - offset))) : screenBuffer;
     visible.forEach((row, y) => {
+        // Draw over the live view only, never into the buffer or its history.
+        if (keyPrompt && !offset && y === rows - 1) {
+            row = Array.from(keyPrompt.slice(0, cols).padEnd(cols), char => ({ char, ...currentColor }));
+        }
         row.forEach((cell, x) => {
             const index = y * cols + x;
             const span = spans[index];
@@ -374,11 +379,18 @@ async function processResponse(batch) {
             case 'print':
                 quote(('text' in line ? line.text : ''), line.extend);
                 break;
-            case 'getKey':
+            case 'getKey': {
+                keyPrompt = line.prompt || '';
+                // Advance a pending line feed so the prompt doesn't cover the last combat line.
+                if (keyPrompt && cursor.y >= rows) quote('', true);
                 renderScreen();
                 const key = await getNextKey(currentSessionID);
-                if (key !== null) sendCommand({ input: key });
+                if (key !== null) {
+                    keyPrompt = '';
+                    sendCommand({ input: key });
+                }
                 break;
+            }
             case 'input':
                 const userInput = await query(line.prompt, currentSessionID);
                 if (userInput != null) sendCommand({ input: userInput });
@@ -398,6 +410,7 @@ async function processResponse(batch) {
 function handleReconnection() {
     // Cancel any ongoing input operations
     currentSessionID = null;
+    keyPrompt = '';
 
     // Clear all active blink intervals
     activeBlinkIntervals.forEach(interval => clearInterval(interval));

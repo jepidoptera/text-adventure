@@ -212,3 +212,17 @@ test('using a dropped earth potion only spends one on success', async () => {
     expect(room.count('earth potion')).toBe(1);
     expect(player.has('earth potion')).toBe(false);
 });
+
+test('only a pending combat transition shows the temporary key prompt', async () => {
+    const { game, player, npc } = await setup();
+    npc.addEnemy(player);
+    const defeated = new Character({ key: 'clubman', game });
+    const transition = player.slay(defeated);
+    expect(game.getCachedOutput().at(-1)).toMatchObject({
+        command: 'getKey', prompt: 'press any key...'
+    });
+    await game.process_input('x');
+    await transition;
+    expect(player.attackTarget === npc).toBe(true);
+    expect(JSON.stringify(game.getCachedOutput())).not.toContain('press any key...');
+});

@@ -149,14 +149,14 @@ abstract class GameState {
         });
     }
 
-    getKey(options?: string[]): Promise<string> {
+    getKey(options?: string[], prompt?: string): Promise<string> {
         if (options) {
             options = options.map(option => option.slice(0, 1).toLowerCase());
         }
         this.send(this.batchCommands);
         this.batchCommands = [];
         this.currentSessionID = generateSessionID();
-        const command = { command: 'getKey', options, sessionID: this.currentSessionID }
+        const command = { command: 'getKey', options, prompt, sessionID: this.currentSessionID }
         this.send([command]);
         console.log('waiting for key');
         return new Promise<string>((resolve) => {
