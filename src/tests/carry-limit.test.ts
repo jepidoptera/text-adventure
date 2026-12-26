@@ -133,3 +133,30 @@ test('acquire receives the picked quantity even when merging into inventory', as
     expect(player.itemCount('stick')).toBe(28);
     expect(room.count('stick')).toBe(3);
 });
+
+test('get 2 clubs takes exactly two without a false capacity warning', async () => {
+    const { player, room, item, log } = await setup();
+    room.add(item('club', 1, 5));
+    await player.execute({ command: 'get 2 clubs', time: 10 });
+    expect(player.itemCount('club')).toBe(2);
+    expect(room.count('club')).toBe(3);
+    expect(log).toHaveBeenLastCalledWith('Got 2 clubs.');
+    await player.get('9 clubs');
+    expect(player.itemCount('club')).toBe(5);
+    expect(room.count('club')).toBe(0);
+    expect(log).toHaveBeenLastCalledWith('Got 3 clubs.');
+});
+
+test('counted pickups respect capacity and reject invalid quantities', async () => {
+    const { player, room, item, log } = await setup();
+    player.inventory.add(item('load', 27));
+    room.add(item('spiked club', 1, 4));
+    for (const count of ['0', '-1', '1.5', '9007199254740992']) {
+        await player.get(count + ' spiked clubs');
+        expect(room.count('spiked club')).toBe(4);
+    }
+    await player.get('2 spiked clubs');
+    expect(player.itemCount('spiked club')).toBe(1);
+    expect(room.count('spiked club')).toBe(3);
+    expect(log).toHaveBeenLastCalledWith("You can't carry any more.");
+});

@@ -1406,24 +1406,28 @@ class Player extends A2dCharacter {
     }
 
     async get(itemName: string) {
-        const item = this.location?.item(itemName);
+        const counted = itemName.trim().match(/^(\d+)\s+(.+)$/);
+        const requested = counted ? Number(counted[1]) : undefined;
+        if (requested !== undefined && (!Number.isSafeInteger(requested) || requested < 1)) return;
+        const name = counted?.[2] ?? itemName.trim();
+        const item = this.location?.item(name) ?? this.location?.item(singular(name));
         if (!item) {
             this.print("That's not here.")
         }
         else {
             const available = Math.round((this.max_carry - this.inventoryWeight) * 1000);
             const unit = Math.round(item.size * 1000);
-            const count = unit > 0 ? Math.min(item.quantity, Math.floor(available / unit)) : item.quantity;
+            const wanted = Math.min(requested ?? item.quantity, item.quantity);
+            const count = unit > 0 ? Math.min(wanted, Math.floor(available / unit)) : wanted;
             if (count <= 0) {
                 this.print("You can't carry any more.");
                 return;
             }
-            const left = item.quantity - count;
-            const displayName = left === 0 ? item.display : Object.assign(item.copy(), { quantity: count }).display;
-            await this.getItem(itemName, undefined, count);
+            const displayName = count === item.quantity ? item.display : Object.assign(item.copy(), { quantity: count }).display;
+            await this.getItem(item.name, undefined, count);
             if (this.inventory.has(item.name)) this.print(`Got ${displayName}.`);
             this.color(black);
-            if (left) this.print("You can't carry any more.");
+            if (count < wanted) this.print("You can't carry any more.");
             if (item.equipment_slot && this.flags.assistant) {
                 this.color(magenta)
                 this.print(`Assistant -- Type \"wear ${item.name}\" to equip it.`)
