@@ -24,6 +24,13 @@ const tribe_name: { [key: string]: string } = {
     'ierdale': 'Ierdale'
 }
 
+function reportIeadonSearch(speaker: Character, player: Character) {
+    if (!player.isPlayer || player.flags.heardIeadonSearch || !defeatedOrcs(speaker.game)) return false;
+    player.flags.heardIeadonSearch = true;
+    speaker.print(lineBreak("we've searched the forest of thieves where Ieadon was last seen heading, but he's nowhere to be found... it's like he vanished into thin air."));
+    return true;
+}
+
 async function sellGlider(this: A2dCharacter, player: Character) {
     if (!gliderAvailable(this.game)) {
         this.color(black);
@@ -1082,6 +1089,7 @@ const characters = {
         }).onEncounter(
             actions.defend_tribe
         ).dialog(async function (player: Character) {
+            if (reportIeadonSearch(this, player)) return;
             if (!player.has('mighty_gigasarm')) {
                 if (!this.flags.dialog) {
                     this.flags.dialog = this.game.flags.soldier_dialogue.shift() || "Sir! Yes sir!";
@@ -1123,6 +1131,7 @@ const characters = {
         }).onEncounter(
             actions.defend_tribe
         ).dialog(async function (player: Character) {
+            if (reportIeadonSearch(this, player)) return;
             if (player.has('mighty_gigasarm')) {
                 this.print("Let the hero pass!")
             } else {
@@ -2263,7 +2272,12 @@ const characters = {
             attackVerb: 'club',
             fight_description: 'doo-dad man',
             pronouns: pronouns.male,
-        }).interaction('buy hang glider', sellGlider).dialog(async function (player: Character) {
+        }).interaction('buy hang glider', sellGlider).onEncounter(async function (player) {
+            if (!player.isPlayer || !gliderAvailable(this.game)) return;
+            this.color(magenta);
+            this.print("doo-dad man -- psst - I have something for you.");
+            this.color(black);
+        }).dialog(async function (player: Character) {
             this.print("Want some doo-dads?  They're really neat!");
         }).onAttack(async function (attacker) {
             if (attacker.isPlayer && attacker.flags.orc_pass) {
@@ -3866,6 +3880,7 @@ const characters = {
         }).onEncounter(
             actions.defend_tribe
         ).dialog(async function (player: Character) {
+            if (reportIeadonSearch(this, player)) return;
             if (!this.game.flags.colonel_arach) {
                 this.print("Sorry... we can't let you past.  Colonel Arach has us locking these gates down");
                 this.print("good and tight!  No one may get through.");
@@ -4641,6 +4656,10 @@ const characters = {
             alignment: 'ierdale',
             flags: { enemy_of_orcs: true, dialog: 0 },
         }).dialog(async function (player: Character) {
+            if (defeatedOrcs(this.game)) {
+                this.print(lineBreak("A man like Ieadon wouldn't hide in an ordinary place. I think he'll be hard to find."));
+                return;
+            }
             this.flags.dialog += 1;
             if (this.flags.dialog == 1) {
                 this.print("*grumble* darn this town *grumble* *grumble*");

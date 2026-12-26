@@ -305,6 +305,34 @@ test('saved escorts follow until first contact, then hunt and hold after the pla
     expect(squad.every(c => c.location?.key === '2' && c.flags.occupying)).toBe(true);
 });
 
+test.each(['security_guard', 'ierdale_soldier', 'ierdale_patrol'] as const)('post-invasion clues with %s speaking first', async key => {
+    const game = await battlefield();
+    const player = game.player = new Player('observer', 'spellcaster', game);
+    const guard = game.addCharacter({ key, location: '2' })!;
+    const other = game.addCharacter({ key: 'security_guard', location: '2' })!;
+    const worker = game.addCharacter({ key: 'peasant_worker', location: '2' })!;
+    const seller = game.addCharacter({ key: 'doo_dad_man', location: '2' })!;
+    const invader = game.addCharacter({ key: 'orcish_soldier', location: '4' })!;
+    const print = guard.print = other.print = worker.print = seller.print = jest.fn();
+    invader.flags.invading = true;
+    game.flags.ierdale_mission = 'finished';
+    await seller.encounter(player);
+    await worker.talk(player);
+    await guard.talk(player);
+    expect(JSON.stringify(print.mock.calls)).not.toMatch(/psst|Ieadon/);
+    invader.hp = 0;
+    await seller.encounter(worker);
+    print.mockClear();
+    await seller.encounter(player);
+    await worker.talk(player);
+    await guard.talk(player);
+    await other.talk(player);
+    const lines = print.mock.calls.flat().join(' ').replace(/\s+/g, ' ');
+    expect(lines).toContain('doo-dad man -- psst - I have something for you.');
+    expect(lines).toContain("A man like Ieadon wouldn't hide in an ordinary place.");
+    expect(lines.match(/vanished into thin air/g)).toHaveLength(1);
+});
+
 test('the fifteenth siege loss sounds one retreat and surviving troops reach Grobin', async () => {
     const game = await battlefield();
     const { scenario } = await import('../scenarios/A2D/map.js');
