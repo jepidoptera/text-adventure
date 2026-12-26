@@ -3470,12 +3470,31 @@ const characters = {
                         return;
                     }
                     if (this.flags.ambushStarted) return;
+                    const sword = 'mighty excalabor';
+                    if (!player.has(sword)) {
+                        this.print("Where is the sword? Bring it to me or you'll have no reward.");
+                        return;
+                    }
+                    this.print("The sword! Give it to me!");
+                    this.print(`Give Blobin the ${sword}?`);
+                    const surrender = await this.getKey(['y', 'n']) === 'y';
                     this.flags.ambushStarted = true;
-                    this.print("Congradulations!  You have defeated the entire army of Ierdale. That will show");
-                    this.print("thoes dirty HUMAN BASTARDS!");
-                    this.print("I will now tell you the Vital secret.");
-                    await this.pause(5.5);
-                    this.print("Ieadon is right - HERE!");
+                    this.game.flags.orc_mission_complete = true;
+                    if (surrender) {
+                        await player.removeItem(sword);
+                        await this.giveItem('mighty_excalabor');
+                        this.print("Congradulations!  You have defeated the entire army of Ierdale. That will show");
+                        this.print("thoes dirty HUMAN BASTARDS!");
+                        this.print("I will now tell you the Vital secret.");
+                        await this.pause(5.5);
+                        this.print("Ieadon is right - HERE!");
+                        await this.pause(1);
+                        this.print();
+                        await this.pause(2);
+                    } else {
+                        this.print(`Blobin's face hardens. "I'll have that sword, traitor. I know one who can take it from you!"`);
+                    }
+                    this.print("-- Ieadon steps from the shadows.");
                     this.pause(1);
                     this.print();
                     this.pause(2);

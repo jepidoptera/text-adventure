@@ -30,6 +30,7 @@ class A2D extends GameState {
         henge: boolean,
         cradel: boolean,
         orc_mission: boolean,
+        orc_mission_complete?: boolean,
         orc_battle: boolean,
         orc_losses?: number,
         ierdale_victory?: boolean,

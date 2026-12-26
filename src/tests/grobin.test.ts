@@ -27,10 +27,25 @@ test('Blobin does not announce victory while Arach is alive', async () => {
     expect(blobin.print).toHaveBeenLastCalledWith('NOW GET BACK TO BATTLE!');
 });
 
-test('only the four newly summoned fighters attack, then Ieadon joins', async () => {
+test('Blobin waits for the sword before summoning the ambush', async () => {
+    const { player, blobin } = await reportToBlobin();
+    await blobin.talk(player);
+    expect(blobin.print).toHaveBeenCalledWith("Where is the sword? Bring it to me or you'll have no reward.");
+    expect(blobin.flags.ambushStarted).toBeFalsy();
+});
+
+test.each(['y', 'n'])('sword handoff %s leads to four attackers and then Ieadon', async answer => {
     const { game, player, blobin, ieadon } = await reportToBlobin();
     const ally = game.addCharacter({ key: 'gryphon', location: '1' })!;
+    await player.giveItem('mighty_excalabor');
+    if (answer === 'y') await player.equip('mighty excalabor', 'right hand');
+    blobin.getKey = jest.fn().mockResolvedValue(answer);
     await blobin.talk(player);
+    expect(game.flags.orc_mission_complete).toBe(true);
+    expect(blobin.print).toHaveBeenCalledWith('Give Blobin the mighty excalabor?');
+    expect(player.has('mighty excalabor')).toBe(answer === 'n');
+    expect(blobin.has('mighty excalabor')).toBe(answer === 'y');
+    if (answer === 'n') expect(blobin.print).toHaveBeenCalledWith(expect.stringContaining('traitor'));
     const guards = game.characters.filter(c => c.attackTarget === player);
     expect(guards.length).toBe(4);
     expect(ally.attackTarget).toBeNull();
@@ -40,6 +55,12 @@ test('only the four newly summoned fighters attack, then Ieadon joins', async ()
     }
     expect(ieadon.location?.name).toBe('Orcish Stronghold');
     expect(ieadon.attackTarget === player).toBe(true);
+    expect(player.disabledCommands.save).toBeTruthy();
+    await ieadon.die(player);
+    expect(game.flags.ieadon).toBe(true);
+    expect(player.itemCount('ring of ultimate power')).toBe(1);
+    expect(player.location?.has('ring of ultimate power')).toBe(false);
+    expect(player.disabledCommands.save).toBeUndefined();
 });
 
 async function setup(pass = false) {
