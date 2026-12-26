@@ -506,6 +506,18 @@ function protectedNodRooms(game: A2D) {
     return rooms;
 }
 
+class FarmAnimal extends A2dCharacter {
+    override async respawn() {
+        const home = this.respawnLocation && this.game.find_location(this.respawnLocation);
+        if (home && home.characters.some(c => !c.dead && c.key.split('_').includes('goblin'))) {
+            // Wait one minute before checking the farm again.
+            this.respawnCountdown = 60;
+            return;
+        }
+        await super.respawn();
+    }
+}
+
 class NodEnemy extends A2dCharacter {
     constructor(params: A2dCharacterParams) {
         super(params);
@@ -3194,7 +3206,7 @@ const characters = {
     },
 
     cow(game: GameState) {
-        return new A2dCharacter({
+        return new FarmAnimal({
             game: game,
             key: 'cow',
             items: ['side of meat'],
@@ -4143,7 +4155,7 @@ const characters = {
     },
 
     hen(game: GameState) {
-        return new A2dCharacter({
+        return new FarmAnimal({
             game: game,
             key: 'hen',
             pronouns: { "subject": "she", "object": "her", "possessive": "her" },
@@ -4159,7 +4171,7 @@ const characters = {
     },
 
     large_rooster(game: GameState) {
-        return new A2dCharacter({
+        return new FarmAnimal({
             game: game,
             key: 'large rooster',
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
