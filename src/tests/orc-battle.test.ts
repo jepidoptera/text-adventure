@@ -100,6 +100,25 @@ test.each(['present', 'gone', 'dead'])('remote ally checks the requested enemy o
     expect(ally.attackTarget === enemy).toBe(state === 'present');
 });
 
+test.each([
+    ['peasant_man', 'Nice day aint it?', 'buying something from that no-good doo-dad man.'],
+    ['peasant_woman', 'Excuse me I need to get to my work.', 'heading to the forest of thieves with a strange-looking package.']
+] as const)('%s gives the Ieadon clue only after the Gigasarm turn-in', async (key, greeting, clue) => {
+    const game = await battlefield();
+    const player = game.player = new Player('observer', 'spellcaster', game);
+    const speaker = game.addCharacter({ key, location: '2' })!;
+    const print = jest.fn();
+    speaker.print = print;
+    game.flags.ierdale_mission = 'yes';
+    await speaker.talk(player);
+    expect(print).toHaveBeenCalledWith(greeting);
+    print.mockClear();
+    game.flags.ierdale_mission = 'finished';
+    await speaker.talk(player);
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(print.mock.calls[0][0].replace(/\s+/g, ' ')).toContain(clue);
+});
+
 test('a dead ally is never dispatched', async () => {
     const game = await battlefield();
     const caller = game.addCharacter({ key: 'security_guard', location: '3' })!;

@@ -4436,6 +4436,10 @@ const characters = {
             alignment: 'ierdale',
             flags: { enemy_of_orcs: true },
         }).dialog(async function (player: Character) {
+            if (this.game.flags.ierdale_mission === 'finished') {
+                this.print(lineBreak("I always knew that Ieadon was not to be trusted! I saw him skulking around in the back alley yesterday, buying something from that no-good doo-dad man."));
+                return;
+            }
             this.print("Nice day aint it?");
             this.print("I heard about these 4 rings once...  heard one was in the Forest of Thieves.");
             this.print("Talk to the Cleric to get some liquid... if he's still alive, he's dying.");
@@ -4467,6 +4471,10 @@ const characters = {
             alignment: 'ierdale',
             flags: { enemy_of_orcs: true },
         }).dialog(async function (player: Character) {
+            if (this.game.flags.ierdale_mission === 'finished') {
+                this.print(lineBreak("Ieadon, you say? I saw him heading to the forest of thieves with a strange-looking package. He said he was going to visit his brother! A likely story."));
+                return;
+            }
             this.print("Excuse me I need to get to my work.");
             this.print();
             this.print("Whats that you say??? Interested in rings?  I heard one is in the mountains.");
