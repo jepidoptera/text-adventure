@@ -71,6 +71,7 @@ test.each(['mighty_gigasarm', 'mighty_excalabor'] as const)('%s is protected unt
 test.each([
     ['armor_merchant', 'chainmail', 'chain mail', 220],
     ['armor_merchant', 'chain mail', 'chain mail', 220],
+    ['bow_maker', 'composite bow', 'composite bow', 2190],
 ] as const)('%s sells %s in fresh and saved games', async (key, command, name, price) => {
     jest.useFakeTimers();
     try {
@@ -78,6 +79,7 @@ test.each([
         const merchant = game.addCharacter({ key, location: 'test' })!;
         expect(merchant.itemCount(name)).toBe(1);
         const data = JSON.parse(JSON.stringify(merchant.save()));
+        if (key === 'bow_maker') data.items = data.items.filter((item: { name: string }) => item.name !== name);
         for (const shop of [merchant, game.addCharacter({ ...data, location: 'test' })!]) {
             const player = game.player = new Player('Tester', 'spellcaster', game);
             player.items = [];
@@ -86,6 +88,7 @@ test.each([
             expect(player.itemCount('gold')).toBe(0);
             expect(player.has(name)).toBe(true);
             if (key === 'armor_merchant') expect(player.equipment.armor?.name).toBe(name);
+            else expect(player.item(name)?.equipment_slot).toBe('bow');
             expect(shop.itemCount(name)).toBe(1);
         }
     } finally {

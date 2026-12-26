@@ -4457,7 +4457,7 @@ const characters = {
             fight_description: 'bow fletcher',
             coordination: 2,
             armor: { blunt: 10 },
-            items: [{ name: 'arrow', quantity: Infinity }, 'short bow', 'long bow', 'composite bow', 'hand crossbow', 'crossbow', 'heavy crossbow'],
+            items: [{ name: 'arrow', quantity: Infinity }, 'short bow', 'long bow', 'composite war bow', 'hand crossbow', 'crossbow', 'heavy crossbow'],
             alignment: 'ierdale',
             flags: { enemy_of_orcs: true },
         }).dialog(async function (player: Character) {
@@ -4469,7 +4469,11 @@ const characters = {
                 this.game.player.flags.enemy_of_ierdale = true;
                 this.game.player.flags.murders += 1
             }
-        }).interaction('buy', actions.buy);
+        }).interaction('buy', async function (player: Character, itemName: string) {
+            // Older saves persisted the workshop inventory without the composite bow.
+            if (!this.has('composite bow')) await this.giveItem('composite war bow');
+            await actions.buy.call(this, player, itemName);
+        });
     },
 
     peasant_man(game: GameState) {
