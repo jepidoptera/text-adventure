@@ -247,6 +247,10 @@ class A2D extends GameState {
     }
 
     async enter_the_void() {
+        // Ieadon waits in the placeholder Void after Ziatos. Keep him through regeneration.
+        const ieadon = this.find_character('Ieadon');
+        if (!ieadon || ieadon.dead) return;
+        const previous = this.find_all_locations(['the void', 'the end']);
         const void_map = (await this.spawnArea('the_void', 37, 0.25, 7)).filter(location => location instanceof Location)
         const origin = void_map[0]
         const grid = new Map((void_map).map(location => [`${location.x},${location.y}`, location]))
@@ -274,17 +278,15 @@ class A2D extends GameState {
         endPoint.name = 'the end'
 
         // the player has to find their way to Ieadon
+        await ieadon.relocate(endPoint)
+        this.player.flags.path = [];
         await this.player.relocate(startPoint)
-        await this.find_character('Ieadon')?.relocate(endPoint)
+        for (const room of previous) await this.removeLocation(room);
 
         // add some monsters and random objects
-        this.addCharacter({ key: 'voidfish', location: void_map[12] })
-        this.addCharacter({ key: 'voidfish', location: void_map[13] })
-        this.addCharacter({ key: 'wraith', location: void_map[14] })
-        this.addCharacter({ key: 'wraith', location: void_map[15] })
-        this.addCharacter({ key: 'voidrat', location: void_map[16] })
-        this.addCharacter({ key: 'voidrat', location: void_map[17] })
-        this.addCharacter({ key: 'voidrat', location: void_map[18] })
+        const interior = void_map.filter(room => room !== startPoint && room !== endPoint);
+        const monsters = ['voidfish', 'voidfish', 'wraith', 'wraith', 'voidrat', 'voidrat', 'voidrat'] as const;
+        monsters.forEach((key, i) => this.addCharacter({ key, location: interior[12 + i] }));
 
         this.addItem({ name: 'cranberries_cd', container: void_map[6], quantity: 100 })
         this.addItem({ name: 'mighty_warfork', container: void_map[0] })

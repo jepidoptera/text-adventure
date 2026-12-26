@@ -1,4 +1,5 @@
 import { GameState } from "../../game/game.js"
+import { Location } from "../../game/location.js"
 import { characters } from "./characters.js"
 import { landmarks } from "./landmarks.js"
 
@@ -2559,16 +2560,8 @@ const scenario = {
 }
 
 const locationTemplates = {
-    the_void(
-        game: GameState,
-        params?: any
-    ) {
-        return {
-            name: "The Void",
-            adjacent: {},
-            game: game,
-            ...params
-        }
+    the_void(game: GameState, params?: { x: number, y: number }) {
+        return new Location({ name: "The Void", game, ...params })
     },
     stony_bridge(
         game: GameState,

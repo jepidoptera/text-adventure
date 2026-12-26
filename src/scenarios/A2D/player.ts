@@ -1942,12 +1942,7 @@ class Player extends A2dCharacter {
                     this.print('assistant hints reset.')
                     break;
                 case ('void'):
-                    // delete any previous void
-                    const voidLocations = this.game.find_all_locations('the void')
-                    for (const location of voidLocations) {
-                        this.game.removeLocation(location)
-                    }
-                    this.game.enter_the_void();
+                    await this.game.enter_the_void();
                     break;
                 case ('kill'):
                     const target = this.location?.character(value);

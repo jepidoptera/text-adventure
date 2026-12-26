@@ -4,6 +4,7 @@ import { black, blue, green, cyan, red, magenta, orange, darkwhite, gray, bright
 import { potions } from "./items.js"
 import { Character } from "../../game/character.js";
 import { GameState } from "../../game/game.js";
+import type { Player } from "./player.js";
 
 const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
     sign(game: GameState, text?: string | string[]): Landmark {
@@ -116,6 +117,12 @@ const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
             game: game,
             name: 'treehouse platform',
             description: 'A Treehouse Platform',
+        }).action('jump void', async function (player: Player) {
+            if (!player.has('hang glider')) {
+                this.game.print("You don't have that.");
+                return;
+            }
+            await player.game.enter_the_void();
         }).action('climb down', async function (player: Character) {
             this.game.color(black)
             this.game.print("You begin your descent...")

@@ -4596,6 +4596,8 @@ const characters = {
             magic_level: 20,
             respawns: false,
             exp: 56789
+        }).onEncounter(async function (other) {
+            if (other.isPlayer && this.location?.name === 'the end') await this.fight(other);
         }).dialog(async function (player: Character) {
             this.print("I am the most renound fighter in all the Land.");
             this.print("Have you heard about thoes rings, thats a PITY!");
