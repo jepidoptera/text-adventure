@@ -38,8 +38,61 @@ function defendsAgainst(guard: Character, other: Character) {
     return !!other.flags[`enemy_of_${guard.alignment}`];
 }
 
+async function recordSiegeLoss(game: A2D) {
+    const flags = game.flags;
+    if (!flags.orc_battle || flags.ierdale_mission !== 'finished' || flags.ierdale_victory) return;
+    flags.orc_losses = (flags.orc_losses ?? 0) + 1;
+    const living = game.characters.filter(c => !c.dead);
+    if (flags.orc_losses < 15 && living.some(c => c.flags.invading)) return;
+    flags.ierdale_victory = true;
+    flags.orc_battle = false;
+    if (flags.orc_losses < 15) return;
+
+    game.color(magenta);
+    game.print('A shrill horn sounds through the bloody air of the town. "The battle is lost! Retreat!"');
+    game.color(black);
+    const square = game.find_location('Grobin Square') ?? game.find_location('Orcish Stronghold');
+    // Stop at the gates so merchants and residents already in Grobin stay at home.
+    const town = new Set<Location>();
+    if (square) town.add(square);
+    for (const room of town) {
+        if (room.name === 'Grobin Gates' || room.name === 'Orcish Stronghold' && room === square) continue;
+        for (const next of room.adjacent.values()) town.add(next);
+    }
+    for (const orc of living) {
+        if (!orc.flags.invading && orc.alignment !== 'orcs') continue;
+        const post = orc.respawnLocation && game.find_location(orc.respawnLocation);
+        const home = post && town.has(post) ? post : square;
+        delete orc.flags.invading;
+        delete orc.flags.occupying;
+        game.combatManager.endCombat(orc);
+        orc.clear_actions();
+        orc.clearEnemies();
+        delete orc.flags.destination;
+        if (!home || (orc.location && town.has(orc.location))) continue;
+        orc.flags.retreating = home.key;
+        await orc.goto(home);
+    }
+}
+
 class A2dCharacter extends Character {
     private defendsTribe = false;
+
+    override canFit(room: Location, requestedEnemy?: Character) {
+        return !!this.flags.retreating || super.canFit(room, requestedEnemy);
+    }
+
+    override async fight(enemy: Character | null = null) {
+        if (enemy && (this.flags.retreating || enemy.flags.retreating)) return;
+        await super.fight(enemy);
+    }
+
+    override async turn() {
+        if (!this.flags.retreating) return super.turn();
+        if (!this.actionQueue.length) await this.goto(this.flags.retreating);
+        if (this.actionQueue.length) await super.turn();
+        if (this.location?.key === this.flags.retreating) delete this.flags.retreating;
+    }
 
     override wouldAttackOnEntry(other: Character): boolean {
         return super.wouldAttackOnEntry(other) ||
@@ -48,6 +101,7 @@ class A2dCharacter extends Character {
     }
 
     override async encounter(other: Character) {
+        if (this.flags.retreating || other.flags.retreating) return;
         if (this.flags.orcEscort && !this.flags.invading && isDefender(other)) {
             for (const escort of this.game.characters) {
                 if (escort.flags.orcEscort && !escort.dead) escort.flags.invading = true;
@@ -146,6 +200,11 @@ class A2dCharacter extends Character {
 
     async die(cause?: any) {
         await super.die(cause);
+        if (this.dead && this.flags.invading) {
+            delete this.flags.invading;
+            delete this.flags.occupying;
+            await recordSiegeLoss(this.game);
+        }
         // go to limbo
         if (this.respawns) {
             await this.relocate(this.game.find_location('limbo'));
@@ -675,7 +734,7 @@ const actions = {
             for (const ally of this.game.characters) {
                 if (enemy.dead || enemy.location !== room) return;
                 if (!characterNames.includes(ally.key as CharacterNames) ||
-                    ally === this || ally === enemy || ally.dead || ally.fighting || ally.pacifist) continue;
+                    ally === this || ally === enemy || ally.flags.retreating || ally.dead || ally.fighting || ally.pacifist) continue;
                 if (ally.location === room) {
                     await ally.fight(enemy);
                 } else if (ally.location && !ally.actionQueue.some(a => a.command.startsWith('assist '))) {
@@ -879,7 +938,13 @@ const characters = {
                 invading_army.push(this.game.addCharacter({ key: 'orcish_soldier', location: breach_point! })!)
                 invading_army.push(this.game.addCharacter({ key: 'orcish_soldier', location: breach_point! })!)
                 invading_army.push(this.game.addCharacter({ key: 'orcish_soldier', location: breach_point! })!)
+                this.game.flags.orc_losses = 0;
+                this.game.flags.ierdale_victory = false;
                 for (const c of invading_army) {
+                    // Newly spawned reinforcements must not respawn inside Ierdale.
+                    if (c.location === breach_point && c.respawns) {
+                        c.respawnLocation = this.game.find_location('Orcish Stronghold')?.key;
+                    }
                     c.flags.invading = true;
                     c.clear_actions();
                     delete c.flags.destination;
@@ -3811,6 +3876,7 @@ const characters = {
         }).onDeath(
             actions.declare_war
         ).allowDeparture(async function (character: Character, direction: string) {
+            if (character.flags.retreating) return true;
             if (!this.game.flags.colonel_arach) {
                 let blockDirection = ''
                 switch (this.location?.name) {

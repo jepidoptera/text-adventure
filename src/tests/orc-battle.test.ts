@@ -256,3 +256,43 @@ test('saved escorts follow until first contact, then hunt and hold after the pla
     for (let i = 0; i < 10; i++) for (const c of squad) await c.turn();
     expect(squad.every(c => c.location?.key === '2' && c.flags.occupying)).toBe(true);
 });
+
+test('the fifteenth siege loss sounds one retreat and surviving troops reach Grobin', async () => {
+    const game = await battlefield();
+    const { scenario } = await import('../scenarios/A2D/map.js');
+    await game.loadScenario(structuredClone(scenario));
+    const player = game.player = new Player('observer', 'spellcaster', game);
+    // The weapon mission requires passing Cradel's gate first.
+    await game.find_character('cradel')!.die(player);
+    game.flags.biadon = true;
+    game.flags.ierdale_mission = 'yes';
+    const captain = game.find_character('guard captain')!;
+    await player.relocate(captain.location);
+    await player.giveItem('mighty_gigasarm');
+    await captain.talk(player);
+    const army = game.characters.filter(c => c.flags.invading);
+    expect(army.length).toBeGreaterThan(15);
+    const print = game.print = jest.fn();
+    // Keep a mixture of recalled troops and new reinforcements alive.
+    army.reverse();
+    for (const c of army.slice(0, 14)) await c.die(player);
+    expect(game.flags.ierdale_victory).toBe(false);
+    await army[14].die(captain);
+    expect(game.flags.ierdale_victory).toBe(true);
+    expect(game.flags.orc_battle).toBe(false);
+    const survivors = army.slice(15);
+    const destinations = survivors.map(c => c.flags.destination);
+    for (const c of survivors) {
+        expect(c.fighting).toBe(false);
+        expect(c.flags.destination).toBeTruthy();
+    }
+    for (let i = 0; i < 100; i++) {
+        for (const c of survivors) if (c.flags.retreating) await c.turn();
+    }
+    expect(survivors.map(c => c.location?.key)).toEqual(destinations);
+    for (const c of survivors) {
+        expect(['Grobin Square', 'Barracks', 'Orcish Stronghold', 'House']).toContain(c.location?.name);
+        expect(c.flags.retreating).toBeUndefined();
+    }
+    expect(print.mock.calls.filter(([line]) => String(line).includes('A shrill horn'))).toHaveLength(1);
+});

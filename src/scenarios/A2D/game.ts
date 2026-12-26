@@ -31,6 +31,8 @@ class A2D extends GameState {
         cradel: boolean,
         orc_mission: boolean,
         orc_battle: boolean,
+        orc_losses?: number,
+        ierdale_victory?: boolean,
         ierdale_mission: string,
         sift: boolean,
         soldier_dialogue: string[]
