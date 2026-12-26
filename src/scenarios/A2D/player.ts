@@ -592,8 +592,10 @@ class Player extends A2dCharacter {
         console.log(`healed ${diff} points`)
         this.hunger = Math.max(this.hunger + diff / 10, -this.max_sp / 4)
         this.sp = Math.min(this.sp, this.max_sp);
-        if (this.hungerPenalty >= 1) {
-            this.hurt({ sickness: this.hunger - this.base_stats.max_sp }, 'hunger')
+        // Use the same pre-hunger stamina cap as hungerPenalty, including equipment.
+        const starvation = this.hunger - super.max_sp;
+        if (starvation >= 0) {
+            if (starvation > 0) this.hurt({ sickness: starvation }, 'hunger');
             this.showHungerWarning(true);
         }
         this.healed = true;

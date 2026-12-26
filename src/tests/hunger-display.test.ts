@@ -144,3 +144,25 @@ test('buffs reports only the visible max SP lost to hunger', async () => {
         expect(print).toHaveBeenCalledWith(`Hunger: -${full - Math.ceil(player.max_sp)} max SP`);
     }
 });
+
+test.each([false, true])('starvation only damages hunger beyond full stamina (Ring of Nature: %s)', async worn => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const player = game.player = new Player('Tester', 'spellcaster', game);
+    player.base_stats.max_sp = 50;
+    player.base_stats.strength = 10;
+    if (worn) {
+        await player.giveItem('ring_of_nature');
+        await player.equip('ring of nature', 'ring');
+    }
+    const cap = worn ? 75 : 50;
+    player.hp = player.max_hp;
+    player.mp = player.max_mp;
+    player.hunger = cap - 1;
+    player.sp = player.max_sp;
+    player.autoheal();
+    expect(player.hunger).toBeCloseTo(cap);
+    expect(player.hp).toBeCloseTo(player.max_hp);
+    player.autoheal();
+    expect(player.hunger).toBeCloseTo(cap + 1);
+    expect(player.hp).toBeCloseTo(player.max_hp - 1);
+});
