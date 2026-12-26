@@ -192,7 +192,7 @@ class Player extends A2dCharacter {
         this.addAction(['w', 'west'], 10, async () => { await this.go('west') });
         this.addAction(['ne', 'northeast'], 10, async () => { await this.go('northeast') });
         this.addAction(['se', 'southeast'], 10, async () => { await this.go('southeast') });
-        this.addAction(['sw', 'soutwest'], 10, async () => { await this.go('southwest') });
+        this.addAction(['sw', 'southwest', 'soutwest'], 10, async () => { await this.go('southwest') });
         this.addAction(['nw', 'northwest'], 10, async () => { await this.go('northwest') });
         this.addAction('down', 10, async () => { await this.go('down') });
         this.addAction('up', 10, async () => { await this.go('up') });
