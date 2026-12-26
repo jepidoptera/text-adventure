@@ -690,6 +690,7 @@ const actions = {
     buy: async function (this: A2dCharacter, character: Character, itemName: string, stock?: Item) {
         this.color(black)
         itemName = itemName.toLowerCase().trim();
+        if (itemName === 'chainmail') itemName = 'chain mail';
         let item = stock ?? this.item(itemName);
         if (!item) item = this.item(singular(itemName));
         let quantity = 1

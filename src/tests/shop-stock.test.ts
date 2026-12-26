@@ -67,3 +67,28 @@ test.each(['mighty_gigasarm', 'mighty_excalabor'] as const)('%s is protected unt
     expect(input).toHaveBeenCalledTimes(1);
     expect(seller.has(name)).toBe(false);
 });
+
+test.each([
+    ['armor_merchant', 'chainmail', 'chain mail', 220],
+    ['armor_merchant', 'chain mail', 'chain mail', 220],
+] as const)('%s sells %s in fresh and saved games', async (key, command, name, price) => {
+    jest.useFakeTimers();
+    try {
+        const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+        const merchant = game.addCharacter({ key, location: 'test' })!;
+        expect(merchant.itemCount(name)).toBe(1);
+        const data = JSON.parse(JSON.stringify(merchant.save()));
+        for (const shop of [merchant, game.addCharacter({ ...data, location: 'test' })!]) {
+            const player = game.player = new Player('Tester', 'spellcaster', game);
+            player.items = [];
+            await player.giveItem('gold', price);
+            await shop.interactions.get('buy')!(player, command);
+            expect(player.itemCount('gold')).toBe(0);
+            expect(player.has(name)).toBe(true);
+            if (key === 'armor_merchant') expect(player.equipment.armor?.name).toBe(name);
+            expect(shop.itemCount(name)).toBe(1);
+        }
+    } finally {
+        jest.useRealTimers();
+    }
+});
