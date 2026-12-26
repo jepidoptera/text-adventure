@@ -44,3 +44,26 @@ test.each([null, 1, 'unlimited'])('grocer stock survives JSON reload from %s', v
     expect(merchant.itemCount('mace')).toBe(1);
     expect(ration(JSON.parse(JSON.stringify(merchant.save())).items).quantity).toBe('unlimited');
 });
+
+test.each(['mighty_gigasarm', 'mighty_excalabor'] as const)('%s is protected until its own mission is complete', async key => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const shop = game.addCharacter({ key: 'toothless_man', location: 'test' })!;
+    const seller = game.addCharacter({ key: 'grocer', location: 'test' })!;
+    await seller.giveItem(key);
+    const name = key.replace('_', ' ');
+    const input = jest.spyOn(game, 'input').mockResolvedValue('1');
+    const print = shop.print = jest.fn();
+    game.flags.orc_mission = true;
+    game.flags.orc_mission_complete = key === 'mighty_gigasarm';
+    game.flags.ierdale_mission = key === 'mighty_excalabor' ? 'finished' : 'yes';
+    const pawn = () => shop.interactions.get('pawn')!(seller, name);
+    await pawn();
+    expect(print.mock.calls).toEqual([['no.']]);
+    expect(input).not.toHaveBeenCalled();
+    expect(seller.has(name)).toBe(true);
+    game.flags.ierdale_mission = 'finished';
+    game.flags.orc_mission_complete = true;
+    await pawn();
+    expect(input).toHaveBeenCalledTimes(1);
+    expect(seller.has(name)).toBe(false);
+});

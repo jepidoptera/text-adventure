@@ -1306,6 +1306,13 @@ const characters = {
             this.print("Read my thign to learn more bucko.  Teehhehehehe.");
         }).interaction('pawn', async function (player: Character, itemName: string) {
             this.color(black)
+            const flags = this.game.flags;
+            if ((itemName === 'mighty gigasarm' && flags.ierdale_mission !== 'finished') ||
+                (itemName === 'mighty excalabor' && !flags.orc_mission_complete &&
+                    !this.game.find_character('blobin')?.flags.ambushStarted)) {
+                this.print('no.');
+                return;
+            }
             const item = player.item(itemName)
             if (!item) {
                 this.print("You don't have that.");
