@@ -243,6 +243,8 @@ class A2D extends GameState {
         console.log('loaded scenario')
         this.player = new Player('', '', this);
         await this.player.load(this.playerData);
+        // Earlier victories awarded the ring without recording the victory flag.
+        if (this.player.has('ring of ultimate power') && !this.find_character('Ieadon')) this.flags.ieadon = true;
         return true;
     }
 

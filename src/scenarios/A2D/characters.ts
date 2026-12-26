@@ -4639,16 +4639,12 @@ const characters = {
                 player.base_stats.max_hp += 5;
                 if (player.isPlayer) player.game.print(`Your toughness increased.  Congradulations your Hit Points are now: ${player.base_stats.max_hp}`);
             }
-        })).onDeath(async function (player) {
-            // win
-            if (player.isPlayer) {
-                // they can save again
-                player.enableCommands(['save'])
-                // and then we should probably say something about how well they did
-                this.print("Ieadon is defeated, and the new holder of the ultimate ring is... you!")
-            } else {
-                // very unexpectedly, Ieadon died but the player didn't do it
-            }
+        })).onDeath(async function (killer) {
+            const player = this.game.player;
+            if (!player || (killer !== player && !player.pets.includes(killer))) return;
+            this.game.flags.ieadon = true;
+            player.enableCommands(['save']);
+            this.print("Ieadon is defeated, and the new holder of the ultimate ring is... you!");
         }).interaction('train', async function (player) {
             this.color(black)
             this.print('That class is not taught here.')
