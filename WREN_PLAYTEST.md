@@ -325,3 +325,4 @@ Hidden Track - The four thieves at the hideout dropped a flail, dagger, whip and
 - Fixed #89. Healing a pet by name, type or alias now gives the veterinary message without self-healing or spending stamina.
 - Onboarding audit. The starting sign points to help, which advertises fight rather than the registered attack command. Setup promises assistant on/off but neither command is registered. Help omits read sign, use, wear, pets, buffs, ready, shoot and targeted casting. First-use equipment and left attack hints compare against missing counters and may never fire.
 - Fixed onboarding commands. Fight and inventory now match attack and i, assistant on/off work, and help covers gear, aimed spells, pets, buffs, trading and training on one screen.
+- Added explicit short names for characters and monsters, including captain, child, doo-dad and scorpion. Shared aliases still select the first match, with exact names taking priority.

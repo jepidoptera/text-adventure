@@ -317,3 +317,27 @@ test('help fits one screen and includes gear, targeting and assistant commands',
         expect(lines.join('\n')).toContain(command);
     }
 });
+
+test('short character names work for conversation and aimed spells while exact names win', async () => {
+    const { game, player } = await setup();
+    const room = player.location!;
+    const captain = game.addCharacter({ key: 'guard_captain', location: room })!;
+    const talk = jest.spyOn(captain, 'talk').mockResolvedValue(undefined);
+    await player.execute({ command: 'talk captain', time: 10 });
+    expect(talk).toHaveBeenCalledWith(player);
+    const scorpion = game.addCharacter({ key: 'giant scorpion', location: room })!;
+    expect(game.combatManager.selectTarget(player, 'scorpion')).toBe(scorpion);
+    const vendor = game.addCharacter({ key: 'doo_dad_man', location: room })!;
+    expect(room.character('doo-dad')).toBe(vendor);
+    expect(room.character('doo-dad man')).toBe(vendor);
+    const child = game.addCharacter({ key: 'peasant_child', location: room })!;
+    expect(room.character('child')).toBe(child);
+    expect(room.character('peasant')).toBeUndefined();
+    const man = game.addCharacter({ key: 'peasant_man', location: room })!;
+    expect(room.character('peasant man')).toBe(man);
+    expect(room.character('peasant')).toBe(man);
+    const named = new Character({ key: 'visitor', name: 'Captain', game });
+    room.addCharacter(named);
+    expect(room.character('captain')).toBe(named);
+    expect(room.character('guard captain')).toBe(captain);
+});

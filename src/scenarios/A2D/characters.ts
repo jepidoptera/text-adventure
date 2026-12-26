@@ -924,6 +924,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'guard captain',
+            aliases: ['captain', 'guard'],
             items: [{ name: 'gold', quantity: 25 }, 'longsword'],
             max_hp: 200,
             damage: { blunt: 10, sharp: 40 },
@@ -1110,6 +1111,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'stone ogre',
+            aliases: ['ogre'],
             pronouns: pronouns.male,
             items: [{ name: 'gold', quantity: 5 }, 'spiked_club'],
             max_hp: 100,
@@ -1223,7 +1225,7 @@ const characters = {
             coordination: 16,
             agility: 8,
             armor: { blunt: 30, sharp: 45, magic: 10 },
-            aliases: ['general'],
+            aliases: ['general', 'kerry', 'general kerry'],
             respawns: false,
         }).onAttack(
             actions.declare_war
@@ -1254,7 +1256,7 @@ const characters = {
             coordination: 16,
             agility: 8,
             armor: { blunt: 30, sharp: 45, magic: 10 },
-            aliases: ['general'],
+            aliases: ['general', 'gant', 'general gant'],
             respawns: false,
         }).dialog(async function (player: Character) {
             this.print("Back in LINE!  This is a time of seriousness.  We are planning on crushing the");
@@ -1347,6 +1349,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'toothless man',
+            aliases: ['man', 'toothless'],
             pronouns: pronouns.male,
             items: ['battle_axe', { name: 'gold', quantity: 1000 }],
             max_hp: 70,
@@ -1450,6 +1453,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'blacksmith',
+            aliases: ['smith'],
             items: [{ name: 'gold', quantity: 50 }, 'battle_axe'],
             max_hp: 500,
             damage: { blunt: 40, sharp: 100 },
@@ -1474,6 +1478,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'bag boy',
+            aliases: ['boy'],
             pronouns: pronouns.male,
             items: [{ name: 'gold', quantity: 4 }, 'banana'],
             fight_description: 'worthless little bag boy',
@@ -1512,6 +1517,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'baby spritzer',
+            aliases: ['spritzer', 'baby'],
             pronouns: randomChoice([pronouns.male, pronouns.female]),
             items: [{ name: 'gold', quantity: 6 }, 'spritzer_hair'],
             fight_description: 'potent baby spritzer',
@@ -2054,6 +2060,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'orcish citizen',
+            aliases: ['citizen', 'orc citizen'],
             items: [{ name: 'gold', quantity: 29 }, 'rapier'],
             max_hp: 80,
             damage: { sharp: 20 },
@@ -2081,6 +2088,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'orcish child',
+            aliases: ['child', 'orc child'],
             items: ['toy_sword'],
             max_hp: 10,
             damage: { blunt: 1, sharp: 0 },
@@ -2106,6 +2114,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'orcish soldier',
+            aliases: ['soldier', 'orc', 'orc soldier'],
             pronouns: pronouns.male,
             items: [{ name: 'gold', quantity: 5 }, 'halberd'],
             fight_description: 'orcish soldier',
@@ -2215,7 +2224,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'orcish emissary',
-            aliases: ['emissary', 'orcs'],
+            aliases: ['emissary', 'orcs', 'orc emissary'],
             pronouns: pronouns.female,
             fight_description: 'orc emissary',
             max_hp: 1250,
@@ -2327,6 +2336,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'doo dad man',
+            aliases: ['doo-dad man', 'doodad man', 'doo-dad', 'doo dad', 'doodad', 'man'],
             items: [{ name: 'gold', quantity: 150 }, 'long_dagger'],
             max_hp: 90,
             damage: { blunt: 45, sharp: 10 },
@@ -2480,6 +2490,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'clubman',
+            aliases: ['ultra clubman', 'ultra'],
             items: ['club', 'club', { name: 'gold', quantity: 20 }],
             max_hp: 184,
             damage: { blunt: 27 },
@@ -2503,6 +2514,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'rush lurker',
+            aliases: ['lurker'],
             items: [{ name: 'gold', quantity: 10 }],
             max_hp: 31,
             damage: { blunt: 8, sharp: 3 },
@@ -2608,6 +2620,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'dark rider',
+            aliases: ['rider'],
             items: ['hand_axe', { name: 'gold', quantity: 3 }],
             max_hp: 115,
             damage: { blunt: 20, sharp: 10 },
@@ -2827,6 +2840,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'goblin hero',
+            aliases: ['goblin', 'hero'],
             items: ['jagged_polearm', { name: 'gold', quantity: Math.random() * 56 + 1 }],
             max_hp: 230,
             damage: { blunt: 120, sharp: 70 },
@@ -2858,6 +2872,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'spiny monstrosity',
+            aliases: ['monstrosity'],
             pronouns: pronouns.female,
             max_hp: 800,
             damage: { blunt: 26, sharp: 75 },
@@ -2895,6 +2910,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'wood rat',
+            aliases: ['rat'],
             items: ['rat steak'],
             max_hp: 460,
             damage: { blunt: 60, sharp: 170 },
@@ -2914,6 +2930,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'giant spider',
+            aliases: ['spider'],
             items: ['spider_web'],
             max_hp: 500,
             damage: { poison: 50, sharp: 180 },
@@ -2934,6 +2951,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'wild boar',
+            aliases: ['boar'],
             items: ['side of meat', 'side of meat'],
             max_hp: 600,
             damage: { blunt: 100, sharp: 50 },
@@ -2955,6 +2973,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'termite soldier',
+            aliases: ['termite', 'soldier'],
             items: ['termite mandible'],
             max_hp: 20,
             damage: { sharp: 50 },
@@ -3021,6 +3040,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'mega turtle',
+            aliases: ['turtle'],
             items: ['turtle shell'],
             max_hp: 1000,
             damage: { blunt: 250, sharp: 150 },
@@ -3044,6 +3064,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'horned serpent',
+            aliases: ['serpent'],
             items: ['serpent horn'],
             max_hp: 800,
             damage: { blunt: 100, sharp: 200 },
@@ -3104,6 +3125,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'silver fox',
+            aliases: ['fox'],
             max_hp: 30,
             pacifist: true,
             flags: { path: ['west', 'west', 'south', 'west', 'south',], encountered: false }
@@ -3130,6 +3152,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'stone golem',
+            aliases: ['golem'],
             items: ['warhammer', { name: 'gold', quantity: 19 }],
             max_hp: 120,
             damage: { blunt: 45, sharp: 15 },
@@ -3148,6 +3171,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'wood troll',
+            aliases: ['troll'],
             pronouns: pronouns.male,
             items: ['club'],
             max_hp: 250,
@@ -3168,6 +3192,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'cat woman',
+            aliases: ['woman', 'cat', 'catwoman'],
             items: ['axe_of_the_cat', { name: 'gold', quantity: 25 }],
             max_hp: 800,
             damage: { magic: 75, sharp: 100 },
@@ -3252,6 +3277,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'jury member',
+            aliases: ['juror', 'jury'],
             items: [{ name: 'gold', quantity: 1 }],
             max_hp: 20,
             damage: { blunt: 3, sharp: 0 },
@@ -3277,6 +3303,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'peasant elder',
+            aliases: ['elder'],
             pronouns: pronouns.female,
             items: ['magic_ring'],
             respawns: false,
@@ -3380,6 +3407,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'scarecrow gaurd',
+            aliases: ['scarecrow guard', 'guard'],
             items: ['pitchfork', { name: 'gold', quantity: 10 }],
             max_hp: 210,
             damage: { blunt: 31, sharp: 57 },
@@ -3399,6 +3427,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'scarecrow worker',
+            aliases: ['worker'],
             items: ['pitchfork'],
             max_hp: 130,
             damage: { blunt: 25, sharp: 48 },
@@ -3417,6 +3446,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'scarecrow king',
+            aliases: ['king'],
             items: ['golden_pitchfork', { name: 'gold', quantity: 38 }],
             max_hp: 260,
             damage: { blunt: 43, sharp: 75 },
@@ -3462,6 +3492,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'old woman',
+            aliases: ['woman'],
             pronouns: pronouns.female,
             max_hp: 1000,
         }).dialog(async function (player: Character) {
@@ -3672,7 +3703,7 @@ const characters = {
             coordination: 3,
             damage: { blunt: 4 },
             fight_description: 'cleric tendant',
-            aliases: ['cleric'],
+            aliases: ['cleric', 'attendant'],
         }).dialog(async function (player: Character) {
             this.print("Welcome.  I must be stern with you when I say NO TALKING, read the sign.");
         }).onAttack(async function (attacker: Character) {
@@ -3879,6 +3910,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'swamp thing',
+            aliases: ['thing'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 46,
             damage: { blunt: 15, sharp: 1 },
@@ -3910,6 +3942,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'goblin soldier',
+            aliases: ['goblin', 'soldier'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 21,
             damage: { blunt: 15, sharp: 3 },
@@ -3928,6 +3961,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'goblin captain',
+            aliases: ['goblin', 'captain'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 48,
             damage: { blunt: 29, sharp: 10 },
@@ -4158,6 +4192,7 @@ const characters = {
         return new FarmAnimal({
             game: game,
             key: 'hen',
+            aliases: ['chicken'],
             pronouns: { "subject": "she", "object": "her", "possessive": "her" },
             max_hp: 5,
             damage: { blunt: 2, sharp: 0 },
@@ -4174,6 +4209,7 @@ const characters = {
         return new FarmAnimal({
             game: game,
             key: 'large rooster',
+            aliases: ['rooster'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 5,
             damage: { blunt: 7, sharp: 2 },
@@ -4313,6 +4349,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'dreaugar dwarf',
+            aliases: ['dwarf'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 175,
             damage: { blunt: 90, sharp: 10 },
@@ -4346,7 +4383,7 @@ const characters = {
             coordination: 2,
             agility: 1,
             armor: { blunt: 10 },
-            aliases: ['orkin'],
+            aliases: ['orkin', 'trainer'],
             respawns: false,
         }).dialog(async function (player: Character) {
             this.print("Echoo Dakeee??  Wul you like to buy some any-mas!");
@@ -4422,6 +4459,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'mutant bat',
+            aliases: ['bat'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 50,
             damage: { sonic: 13.3 },
@@ -4440,6 +4478,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'kobalt captain',
+            aliases: ['kobalt', 'captain'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 240,
             damage: { blunt: 10, sharp: 30 },
@@ -4467,6 +4506,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'kobalt soldier',
+            aliases: ['kobalt', 'soldier'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 50,
             damage: { blunt: 15, sharp: 5 },
@@ -4487,6 +4527,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'bow maker',
+            aliases: ['bowmaker', 'bowyer', 'maker'],
             pronouns: { "subject": "she", "object": "her", "possessive": "her" },
             max_hp: 65,
             damage: { blunt: 20, sharp: 20 },
@@ -4526,7 +4567,7 @@ const characters = {
             fight_description: 'peasant man',
             coordination: 2,
             armor: { blunt: 4 },
-            aliases: ['peasant'],
+            aliases: ['peasant', 'man'],
             alignment: 'ierdale',
             flags: { enemy_of_orcs: true },
         }).dialog(async function (player: Character) {
@@ -4561,7 +4602,7 @@ const characters = {
             fight_description: 'peasant woman',
             coordination: 2,
             armor: { blunt: 3 },
-            aliases: ['peasant'],
+            aliases: ['peasant', 'woman'],
             alignment: 'ierdale',
             flags: { enemy_of_orcs: true },
         }).dialog(async function (player: Character) {
@@ -4628,6 +4669,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'peasant child',
+            aliases: ['child', 'kid'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             pacifist: true,
         }).off('attack').onAttack(async function (character: Character) {
@@ -5540,6 +5582,7 @@ const characters = {
         return new NodEnemy({
             game: game,
             key: 'giant scorpion',
+            aliases: ['scorpion'],
             pronouns: { "subject": "It", "object": "it", "possessive": "its" },
             max_hp: 100,
             damage: { blunt: 5, sharp: 16, poison: 10 },
@@ -5641,6 +5684,7 @@ const characters = {
         return new NodEnemy({
             game: game,
             key: 'gogglebird',
+            aliases: ['leaf-head gogglebird'],
             pronouns: pronouns.inhuman,
             max_hp: 150,
             damage: { blunt: 12, sharp: 25 },
@@ -5681,6 +5725,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'grizzly bear',
+            aliases: ['bear', 'grizzly'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 350,
             damage: { blunt: 60, sharp: 6 },
@@ -5740,6 +5785,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'small dog',
+            aliases: ['dog'],
             pronouns: pronouns.inhuman,
             max_hp: 20,
             damage: { blunt: 2, sharp: 5 },
@@ -5759,6 +5805,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'attack dog',
+            aliases: ['dog'],
             pronouns: pronouns.inhuman,
             max_hp: 40,
             damage: { blunt: 7, sharp: 15 },
@@ -5884,6 +5931,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'rabid wolf',
+            aliases: ['wolf'],
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             max_hp: 60,
             damage: { blunt: 12, sharp: 45 },
@@ -5964,6 +6012,7 @@ const characters = {
         return new A2dCharacter({
             game: game,
             key: 'void rat',
+            aliases: ['rat'],
             pronouns: pronouns.inhuman,
             max_hp: 400,
             damage: { blunt: 60, sharp: 40 },
