@@ -4569,10 +4569,15 @@ const characters = {
                 this.print("you don't have any meat.")
             } else {
                 if (player instanceof Player) {
-                    await player.addPet(this);
-                    this.actionQueue = []; // cancel wander
+                    if (player.pets.includes(this)) return;
+                    if (player.pets.length >= player.max_pets) {
+                        this.print("You already have too many pets.");
+                        return;
+                    }
                     this.print(`Give the dog your ${meat.name}? [y/n]`);
                     if (await this.getKey(['y', 'n']) == 'y') {
+                        await player.addPet(this);
+                        this.clear_actions();
                         await player.removeItem(meat.name);
                         this.print("The dogs is yours now!")
                     }
