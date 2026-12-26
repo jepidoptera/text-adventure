@@ -146,28 +146,28 @@ const buffs: { [key: string]: BuffCreator } = {
     },
 
     sleep: ({ power, duration }: { power: number, duration: number }) => {
+        const message = 'Shh. You are sleeping.';
+        let sleepCommands: string[] = [];
         return new Buff({
             name: 'sleep',
             duration: duration,
             power: power,
         }).onCreate(async function () {
-            if (this.character.isPlayer) {
-                (this.character as Player).disableCommands(
-                    Array.from((this.character as Player).actions.keys()),
-                    'Shh. You are sleeping.'
-                )
-            }
+            if (!this.character.isPlayer) return;
+            const player = this.character as Player;
+            // Leave existing restrictions in place. On reload, reclaim sleep's own entries.
+            sleepCommands = Array.from(player.actions.keys()).filter(command =>
+                !player.disabledCommands[command] || player.disabledCommands[command] === message
+            );
+            player.disableCommands(sleepCommands, message);
         }).onDisplay(function () {
-            if (this.character.isPlayer) {
-                console.log('disabled commands:', Object.keys((this.character as Player).disabledCommands))
-            }
             return `<brightcyan>Sleep: ${Math.ceil(this.duration)}`;
         }).onExpire(async function () {
             if (this.character.isPlayer) {
                 this.game.color(brightcyan);
                 this.game.print("You wake up.");
                 const player = this.character as Player;
-                player.enableCommands(Object.keys(player.disabledCommands))
+                player.enableCommands(sleepCommands.filter(command => player.disabledCommands[command] === message));
             }
         })
     },

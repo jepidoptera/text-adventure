@@ -321,3 +321,4 @@ Hidden Track - The four thieves at the hideout dropped a flail, dagger, whip and
 - Fixed counted pickup. get 2 clubs takes up to two, limited by stock and carrying capacity.
 - Fixed #10. Between combat targets, press any key... appears temporarily on the bottom row. Verified dismissal, scrollback and full-screen rendering in a simulated client.
 - Fixed #108. Starvation damage uses the same equipment-adjusted stamina cap as its onset. Verified zero damage at the threshold and one HP one point beyond it, with and without the Ring of Nature.
+- Fixed sleep clearing unrelated command restrictions. Verified save locks, explicit re-enables, new restrictions, repeated sleep and serialized reload.

@@ -1,3 +1,4 @@
+import { getBuff } from '../scenarios/A2D/buffs.js';
 import { A2D } from '../scenarios/A2D/game.js';
 import { Player } from '../scenarios/A2D/player.js';
 import { Character } from '../game/character.js';
@@ -225,4 +226,31 @@ test('only a pending combat transition shows the temporary key prompt', async ()
     await transition;
     expect(player.attackTarget === npc).toBe(true);
     expect(JSON.stringify(game.getCachedOutput())).not.toContain('press any key...');
+});
+
+test('waking up releases only restrictions still owned by sleep', async () => {
+    const { player } = await setup();
+    player.disableCommands(['save', 'heal'], 'no.');
+    await player.addBuff(getBuff('sleep')({ duration: 1, power: 1 }));
+    expect(player.disabledCommands.save).toBe('no.');
+    expect(player.disabledCommands.rest).toBe('Shh. You are sleeping.');
+    player.enableCommands(['heal']);
+    player.disableCommands(['eat'], 'new restriction');
+    await player.getBuff('sleep')!.turn();
+    expect(player.disabledCommands).toEqual({ save: 'no.', eat: 'new restriction' });
+});
+
+test('sleep preserves a save lock through reapplication and a serialized reload', async () => {
+    const { game, player } = await setup();
+    player.disableCommands(['save'], 'no.');
+    for (let i = 0; i < 2; i++) await player.addBuff(getBuff('sleep')({ duration: 1, power: 1 }));
+    const saved = JSON.parse(JSON.stringify(player.save()));
+    const restored = game.player = new Player('Tester', 'spellcaster', game);
+    await restored.load({ ...saved, location: player.location });
+    expect(restored.disabledCommands.rest).toBe('Shh. You are sleeping.');
+    await restored.getBuff('sleep')!.turn();
+    expect(restored.disabledCommands).toEqual({ save: 'no.' });
+    player.enableCommands(['save']);
+    await player.getBuff('sleep')!.turn();
+    expect(player.disabledCommands).toEqual({});
 });
