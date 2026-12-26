@@ -202,7 +202,7 @@ class Player extends A2dCharacter {
             if (await this.can_go(this.backDirection)) await this.go(this.backDirection);
             else { this.color(black); this.print('you are cornered!') }
         });
-        this.addAction('i', 0, async () => this.checkInventory());
+        this.addAction(['i', 'inventory'], 0, async () => this.checkInventory());
         this.addAction('look', 0, this.look);
         this.addAction('read', 20, this.read);
         this.addAction('eat', 5, async (itemName) => { this.action({ command: `⌂eat ${itemName}` }); });
@@ -229,7 +229,7 @@ class Player extends A2dCharacter {
         this.addAction('heal', 10, this.heal);
         this.addAction('rest', 0, this.rest);
         this.addAction(['talk', 'talk to'], 10, this.talkTo);
-        this.addAction('attack', 10, async (name: string) => {
+        this.addAction(['attack', 'fight'], 10, async (name: string) => {
             await this.right_attack(name || this.attackTarget || null);
         });
         // this.addAction(['repel'], 5, async (name: string) => {
@@ -278,6 +278,8 @@ class Player extends A2dCharacter {
         this.addAction('cheat', 0, this.cheat);
         this.addAction('buffs', 0, this.checkBuffs);
         this.addAction('goto', 0, this.goto);
+        this.addAction('assistant on', 0, async () => { this.flags.assistant = true; });
+        this.addAction('assistant off', 0, async () => { this.flags.assistant = false; });
         this.addAction('help', 0, this.help);
 
         console.log('loaded player actions.');
@@ -505,7 +507,7 @@ class Player extends A2dCharacter {
         console.log(`player executes action ${command}`)
         this.time -= time;
         // A manual swing replaces the next automatic one. Timer reactions cost zero.
-        if (time > 0 && (command === 'attack' || command.startsWith('attack '))) {
+        if (time > 0 && /^(attack|fight)( |$)/.test(command)) {
             this.pauseTimer('attack', time);
         }
         let verb = Array.from(this.location?.actions.keys() || []).filter(
@@ -1499,28 +1501,28 @@ class Player extends A2dCharacter {
 
     async help() {
         const print = this.print;
-        print("Here are some basic commands used in this game:")
-        print(" n, s, e, w (for north, south, east, west): go in the specified direction.")
-        print(" at times, you may also go northeast (ne), etc.")
-        print(" goto [place]: plan a route. Enter or go takes one step. Combat cancels it.")
-        print(" look: see what's around you.")
-        print(" get [item]: pick up an item.")
-        print(" drop [item]: drop an item.")
-        print(" eat (or drink) [item]: consume an item.")
-        print(" talk [character]: speak to a character.")
-        print(" fight [character]: attack a character.")
-        print(" flee: run away from a fight.")
-        print(" heal: heal yourself. Costs SP, gains HP.")
-        print(" rest: recover after 10 turns. An attack interrupts your rest.")
-        print(" wield [item]: equip an item to fight.")
-        print(" left wield [item]: equip an item in your left hand.")
-        print(" cast [spell]: use a spell.")
-        print(" i (or inventory): check your inventory.")
-        print(" stats: check your stats.")
-        print(" hp: check your health, stamina, magic and hunger levels.")
-        print(" equipment: examine your equipped items.")
-        print(" save: save your game.")
-        print(" load: load a saved game.")
+        print("Exploring")
+        print("  n, s, e, w, ne, nw, se, sw, up, down   Move in that direction.")
+        print("  goto [place]   Press Enter or type go for each step. Combat ends the route.")
+        print("  look  |  read sign  |  talk [name]")
+        print("Your character")
+        print("  i or inventory  |  equipment  |  stats  |  pets  |  buffs")
+        print("  hp   Check health, stamina, magic, hunger and experience.")
+        print("Items")
+        print("  get [item]  |  get all  |  drop [item]   Try get 2 clubs or drop 2 clubs.")
+        print("  eat [food]  |  drink [drink]  |  use [item]")
+        print("  wear [item]  |  remove [item]   Equip or remove armor and rings.")
+        print("  Right   wield [weapon]      Left   wield2 [weapon] or left wield [weapon]")
+        print("Combat and recovery")
+        print("  attack [name] or fight [name]   Omit the name for your current enemy.")
+        print("  left attack or \\   Strike with your left hand.    flee   Run away.")
+        print("  ready [bow]   Equip a bow.    shoot [name]   Fire an arrow.")
+        print("  cast [spell]   To aim at an enemy, try cast bolt at clubman.")
+        print("  heal   Spend SP for HP.    rest   Recover in 10 turns unless attacked.")
+        print("Shops and trainers")
+        print("  buy [item]  |  pawn [item]  |  sell [pet name]  |  list  |  train [skill]")
+        print("Game")
+        print("  help  |  assistant on  |  assistant off  |  save  |  load  |  quit")
     }
 
     statName(key: StatKey): string {

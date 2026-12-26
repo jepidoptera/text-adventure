@@ -323,3 +323,5 @@ Hidden Track - The four thieves at the hideout dropped a flail, dagger, whip and
 - Fixed #108. Starvation damage uses the same equipment-adjusted stamina cap as its onset. Verified zero damage at the threshold and one HP one point beyond it, with and without the Ring of Nature.
 - Fixed sleep clearing unrelated command restrictions. Verified save locks, explicit re-enables, new restrictions, repeated sleep and serialized reload.
 - Fixed #89. Healing a pet by name, type or alias now gives the veterinary message without self-healing or spending stamina.
+- Onboarding audit. The starting sign points to help, which advertises fight rather than the registered attack command. Setup promises assistant on/off but neither command is registered. Help omits read sign, use, wear, pets, buffs, ready, shoot and targeted casting. First-use equipment and left attack hints compare against missing counters and may never fire.
+- Fixed onboarding commands. Fight and inventory now match attack and i, assistant on/off work, and help covers gear, aimed spells, pets, buffs, trading and training on one screen.

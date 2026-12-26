@@ -274,3 +274,46 @@ test('healing a pet gives veterinary feedback without healing the player or spen
     expect(player.hp).toBeGreaterThan(hp);
     expect(player.sp).toBeLessThan(sp);
 });
+
+test('fight uses the same target and manual swing timer as attack', async () => {
+    const { player } = await setup();
+    const swing = jest.spyOn(player, 'right_attack').mockResolvedValue(undefined);
+    const pause = jest.spyOn(player, 'pauseTimer');
+    for (const verb of ['attack', 'fight']) {
+        player.action({ command: verb + ' watcher' });
+        const action = player.actionQueue.shift()!;
+        expect(action.time).toBe(10);
+        await player.execute(action);
+        expect(swing).toHaveBeenLastCalledWith('watcher');
+        expect(pause).toHaveBeenLastCalledWith('attack', 10);
+    }
+    expect(pause).toHaveBeenCalledTimes(2);
+    expect(swing).toHaveBeenCalledTimes(2);
+});
+
+test('inventory and assistant commands work without spending a turn', async () => {
+    const { player } = await setup();
+    const inventory = jest.spyOn(player, 'checkInventory').mockResolvedValue(undefined);
+    for (const command of ['i', 'inventory', 'assistant on', 'assistant off']) {
+        player.action({ command });
+        const action = player.actionQueue.shift()!;
+        expect(action.time).toBe(0);
+        await player.execute(action);
+        expect(player.flags.assistant).toBe(command === 'assistant on');
+    }
+    expect(inventory).toHaveBeenCalledTimes(2);
+});
+
+test('help fits one screen and includes gear, targeting and assistant commands', async () => {
+    const { player } = await setup();
+    const print = jest.fn();
+    player.print = print;
+    await player.execute({ command: 'help', time: 0 });
+    const lines = print.mock.calls.map(([line]) => line);
+    expect(lines.length).toBeLessThanOrEqual(22);
+    for (const line of lines) expect(line.length).toBeLessThan(80);
+    for (const command of ['read sign', 'wear', 'remove', 'pets', 'buffs', 'ready', 'shoot',
+        'use [item]', 'cast bolt at clubman', 'wield2', 'assistant on', 'assistant off']) {
+        expect(lines.join('\n')).toContain(command);
+    }
+});
