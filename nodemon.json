@@ -1,14 +1,8 @@
 {
     "watch": [
-        "dist/src/"
+        "src/",
+        "register-ts-node.mjs"
     ],
-    "ext": "js",
-    "exec": "node ./dist/src/server.js",
-    "ignore": [
-        "*.ts",
-        "src/*"
-    ],
-    "execMap": {
-        "js": "node"
-    }
+    "ext": "ts,js,mjs,json",
+    "exec": "npm start"
 }
