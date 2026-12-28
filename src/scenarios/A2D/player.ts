@@ -2104,11 +2104,11 @@ class Player extends A2dCharacter {
         return this;
     }
 
-    async loadGame(): Promise<boolean> {
+    async loadGame(): Promise<boolean | null> {
         this.color(black)
-        let success = false;
-        const saveName = await this.input('Enter the name of your character to load: ');
-        if (saveName == '' || saveName == 'cancel') return false;
+        const saveName = await this.game.cancellableInput('Enter the name of your character to load: ');
+        if (saveName === null || saveName === 'cancel') return null;
+        if (!saveName) return false;
         this.print("Loading now...")
         return await this.game.load(saveName);
     }

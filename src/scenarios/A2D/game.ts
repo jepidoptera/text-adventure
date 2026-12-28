@@ -107,29 +107,32 @@ class A2D extends GameState {
     async start(): Promise<void> {
         this.intro();
         await this.getKey();
-        this.clear();
-        const opt = await this.optionBox({
-            title: 'Adventure 2 Setup',
-            options: ['Start New', 'Load Game', 'Exit'],
-            default_option: 1
-        })
-        this.clear();
-        debug?.('chose', opt);
-        if (opt === 0) {
-            await this.loadScenario(scenario);
-            this.player = await this.newPlayer();
-            this.player.location?.addCharacter(this.player);
-            this.saveName = this.player.name;
-        } else if (opt === 1) {
-            this.player = new Player('', '', this);
-            let success = false;
-            while (!success) {
-                success = await this.player.loadGame();
+        let selection = 1;
+        while (true) {
+            this.clear();
+            selection = await this.optionBox({
+                title: 'Adventure 2 Setup',
+                options: ['Start New', 'Load Game', 'Exit'],
+                default_option: selection
+            });
+            this.clear();
+            if (selection === 0) {
+                const name = await this.cancellableInput('\n\nType a name for yourself:');
+                if (name === null) continue;
+                await this.loadScenario(scenario);
+                this.player = await this.newPlayer(name);
+                this.player.location?.addCharacter(this.player);
+            } else if (selection === 1) {
+                this.player = new Player('', '', this);
+                let loaded: boolean | null = false;
+                while (loaded === false) loaded = await this.player.loadGame();
+                if (loaded === null) continue;
+            } else {
+                return this.start();
             }
-            this.saveName = this.player.name;
-        } else {
-            return this.start();
+            break;
         }
+        this.saveName = this.player.name;
         this.player.game = this;
         clearInterval(this.respawnInterval);
         this.respawnInterval = setInterval(async () => {
@@ -220,11 +223,11 @@ class A2D extends GameState {
         this.start();
     }
 
-    newPlayer(): Promise<Player> {
+    newPlayer(name: string): Promise<Player> {
         return new Promise(async (resolve, reject) => {
             const classes = ['Thief', 'Fighter', 'Spellcaster', 'Cleric']
             const new_player = new Player(
-                await this.input('\n\nType a name for yourself:'),
+                name,
                 classes[await this.optionBox({
                     title: "     Choose One          ",
                     options: classes,

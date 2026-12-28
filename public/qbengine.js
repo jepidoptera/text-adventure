@@ -60,20 +60,21 @@ function initializeInputHandler() {
             }
             return;
         }
+        const stroke = { key: event.key, repeat: event.repeat };
         if (keyCallbacks.length > 0) {
             // If there are waiting callbacks, resolve the next one
             const nextCallback = keyCallbacks.shift();
-            nextCallback(event.key);
+            nextCallback(stroke);
         } else {
             // Otherwise add to buffer
-            inputBuffer.push(event.key);
+            inputBuffer.push(stroke);
         }
     });
 
 }
 
 // Central function for getting the next keystroke
-function getNextKey(sessionID = null) {
+function getNextStroke(sessionID = null) {
     return new Promise((resolve) => {
         if (sessionID && currentSessionID !== sessionID) {
             resolve(null); // Resolve with null if canceled or session ID mismatch
@@ -85,15 +86,19 @@ function getNextKey(sessionID = null) {
             resolve(inputBuffer.shift());
         } else {
             // Otherwise, add to key callbacks
-            keyCallbacks.push((key) => {
+            keyCallbacks.push((stroke) => {
                 if (!sessionID || currentSessionID === sessionID) {
-                    resolve(key); // Resolve only for matching session
+                    resolve(stroke); // Resolve only for matching session
                 } else {
                     resolve(null); // Resolve with null if canceled or mismatched
                 }
             });
         }
     });
+}
+
+async function getNextKey(sessionID) {
+    return (await getNextStroke(sessionID))?.key ?? null;
 }
 
 // Initialize the display with empty spans
@@ -189,7 +194,7 @@ function quote(text = '', extend = false) {
 }
 
 // Synchronous input function with in-place updating
-function query(promptText = '', sessionID) {
+function query(promptText = '', sessionID, cancellable = false) {
     quote(promptText, true);
     renderScreen();
 
@@ -245,10 +250,10 @@ function query(promptText = '', sessionID) {
                 break;
             }
 
-            const key = await getNextKey(querySessionID);
+            const stroke = await getNextStroke(querySessionID);
 
             // null key means the session was canceled
-            if (key === null) {
+            if (stroke === null) {
                 clearInterval(blink);
                 const index = activeBlinkIntervals.indexOf(blink);
                 if (index > -1) activeBlinkIntervals.splice(index, 1);
@@ -256,14 +261,18 @@ function query(promptText = '', sessionID) {
                 break;
             }
 
-            if (key === 'Enter') {
+            const { key, repeat } = stroke;
+            const erase = key === 'Backspace' || (cancellable && key === 'Delete');
+            const cancel = cancellable && !repeat && (key === 'Escape' || (erase && !inputText));
+            if (key === 'Enter' || cancel) {
                 clearInterval(blink);
                 const index = activeBlinkIntervals.indexOf(blink);
                 if (index > -1) activeBlinkIntervals.splice(index, 1);
                 quote('');
-                resolve(inputText);
+                // ESC is distinct from an empty submission and a stale session (null).
+                resolve(cancel ? '\x1b' : inputText);
                 break;
-            } else if (key === 'Backspace') {
+            } else if (erase) {
                 inputText = inputText.slice(0, -1);
                 locate(initialX, initialY);
                 quote(inputText + '  ', true);
@@ -394,7 +403,7 @@ async function processResponse(batch) {
                 break;
             }
             case 'input':
-                const userInput = await query(line.prompt, currentSessionID);
+                const userInput = await query(line.prompt, currentSessionID, line.cancellable);
                 if (userInput != null) sendCommand({ input: userInput });
                 break;
             case 'clear':

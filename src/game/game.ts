@@ -141,14 +141,21 @@ abstract class GameState {
         });
     }
 
-    input(prompt: string = ''): Promise<string> {
+    async cancellableInput(prompt: string): Promise<string | null> {
+        const result = await this.input(prompt, true);
+        return result === '\x1b' ? null : result;
+    }
+
+    input(prompt: string = '', cancellable = false): Promise<string> {
         this.flushOutput();
         this.currentSessionID = generateSessionID();
-        this.send([{ command: 'input', prompt, sessionID: this.currentSessionID }]);
+        this.send([{ command: 'input', prompt, cancellable, sessionID: this.currentSessionID }]);
         return new Promise<string>((resolve) => {
             this.on_input = (input: string) => {
                 this.endPrompt();
-                this.cacheCommand({ command: 'print', text: prompt + input, extend: false });
+                if (!cancellable || input !== '\x1b') {
+                    this.cacheCommand({ command: 'print', text: prompt + input, extend: false });
+                }
                 resolve(input);
             }
         });
