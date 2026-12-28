@@ -1,3 +1,4 @@
+import { debug } from '../../game/debug.js';
 import { Location, findPath } from "../../game/location.js"
 import { Item } from "../../game/item.js"
 import { Character, BaseStats, Buff, DamageTypes, damageTypesList } from "../../game/character.js"
@@ -243,7 +244,7 @@ class Player extends A2dCharacter {
             let [spell, target] = splitFirst(subject);
             if (target) {
                 if (target.startsWith('at ')) target = target.slice(3);
-                console.log(`targeting ${target} with ${spell}`)
+                debug?.(`targeting ${target} with ${spell}`)
                 // Use combat manager for better target selection
                 const selectedTarget = this.game.combatManager.selectTarget(this, target);
                 if (selectedTarget && !selectedTarget.pacifist) {
@@ -282,8 +283,8 @@ class Player extends A2dCharacter {
         this.addAction('assistant off', 0, async () => { this.flags.assistant = false; });
         this.addAction('help', 0, this.help);
 
-        console.log('loaded player actions.');
-        console.log(this.actionTiming);
+        debug?.('loaded player actions.');
+        debug?.(this.actionTiming);
 
         // Player recovery runs on a real-time cooldown in getinput().
         this.offTimer('recover');
@@ -294,7 +295,7 @@ class Player extends A2dCharacter {
         this.on('attack', async (attacker) => {
             const interrupted = this.resting;
             this.interruptRest();
-            console.log(`player attacked by ${attacker.name}`)
+            debug?.(`player attacked by ${attacker.name}`)
             // A remembered enemy may be starting a new encounter after a retreat.
             if (!this.hasAttackTarget || !this.hasEnemy(attacker)) {
                 this.print(`<red>${attacker.name}<black> takes the initiative to attack you!`);
@@ -308,7 +309,7 @@ class Player extends A2dCharacter {
                 }
                 this.addEnemy(attacker);
             } else {
-                console.log(`player is already fighting ${attacker.name}`)
+                debug?.(`player is already fighting ${attacker.name}`)
             }
             if (this.activeEquipment['bow'] && this.equipment['bow'] && this.has('arrow')) {
                 await this.bow_attack(attacker);
@@ -351,7 +352,7 @@ class Player extends A2dCharacter {
     }
 
     async idle() {
-        console.log('player idle')
+        debug?.('player idle')
         await this.getinput();
     }
 
@@ -389,7 +390,7 @@ class Player extends A2dCharacter {
             await this.checkHP();
             if (this.hungerPenalty < 1) this.showHungerWarning();
         }
-        console.log(`player turn ${this.time}, ${this.actionQueue[0]?.command}`)
+        debug?.(`player turn ${this.time}, ${this.actionQueue[0]?.command}`)
         while (this.actionQueue.length > 0 && this.time >= 0) {
             const next_action = this.actionQueue.shift();
             if (next_action) await this.execute(next_action);
@@ -401,7 +402,7 @@ class Player extends A2dCharacter {
             const checkingBuffs = this.actionQueue[0]?.command === 'buffs';
             while (this.actionQueue.length > 0 && this.time >= 0) {
                 const next_action = this.actionQueue.shift();
-                console.log(`player input: ${next_action?.command}`)
+                debug?.(`player input: ${next_action?.command}`)
                 if (next_action) await this.execute(next_action);
                 if (this.game.player !== this || this.resting) return;
             }
@@ -446,11 +447,11 @@ class Player extends A2dCharacter {
     async getinput() {
         let command = '';
         this.color(black, darkwhite)
-        console.log('getting player input')
+        debug?.('getting player input')
         // this.fighting = this.location?.characters.some(character => character.hasEnemy(this) || this.hasEnemy(character)) || false;
         // console.log('player input')
         if (this.fighting) {
-            console.log(`player is fighting ${this.attackTarget?.name}`)
+            debug?.(`player is fighting ${this.attackTarget?.name}`)
             const dirs = ['north', 'south', 'east', 'west']
             // this.disableCommands(dirs.map(dir => `go ${dir}`), `${this.attackTarget?.name} blocks your way!`);
             // this.disableCommands(dirs.map(dir => dir.slice(0, 1)), `${this.attackTarget?.name} blocks your way!`);
@@ -479,7 +480,7 @@ class Player extends A2dCharacter {
         }
         this.color(black, darkwhite)
         this.lastCommand.unshift(command);
-        console.log(`player command log: ${this.lastCommand.slice(0, 5)}`)
+        debug?.(`player command log: ${this.lastCommand.slice(0, 5)}`)
         this.action({ command: command });
     }
 
@@ -489,7 +490,7 @@ class Player extends A2dCharacter {
             this.print(this.disabledCommands[command]);
             return;
         }
-        console.log('player action', command);
+        debug?.('player action', command);
         const timingIndex = Object.keys(this.actionTiming).filter(key => command.startsWith(key)).sort((a, b) => b.length - a.length)[0] ?? command
         const timing = time ?? this.actionTiming[timingIndex] ?? 10;
         // console.log(`player action ${command} ${timingIndex}, ${timing}`)
@@ -504,7 +505,7 @@ class Player extends A2dCharacter {
         //     command = next_action?.command ?? '';
         //     time = next_action?.time ?? 1;
         // }
-        console.log(`player executes action ${command}`)
+        debug?.(`player executes action ${command}`)
         this.time -= time;
         // A manual swing replaces the next automatic one. Timer reactions cost zero.
         if (time > 0 && /^(attack|fight)( |$)/.test(command)) {
@@ -559,7 +560,7 @@ class Player extends A2dCharacter {
         commands.forEach(command => {
             this.disabledCommands[command] = message
         })
-        console.log(`disabled commands: ${Object.keys(this.disabledCommands)}`)
+        debug?.(`disabled commands: ${Object.keys(this.disabledCommands)}`)
     }
 
     enableCommands(commands?: string[]) {
@@ -587,11 +588,11 @@ class Player extends A2dCharacter {
     }
 
     autoheal() {
-        console.log('autohealing')
+        debug?.('autohealing')
         const prevstats = { hp: this.hp, sp: this.sp, mp: this.mp }
         this.recoverStats({ hp: this.hp_recharge * this.max_hp, sp: this.sp_recharge * this.max_sp, mp: this.mp_recharge * this.max_mp });
         const diff = - prevstats.hp + this.hp - prevstats.sp + this.sp - prevstats.mp + this.mp + this.strength;
-        console.log(`healed ${diff} points`)
+        debug?.(`healed ${diff} points`)
         this.hunger = Math.max(this.hunger + diff / 10, -this.max_sp / 4)
         this.sp = Math.min(this.sp, this.max_sp);
         // Use the same pre-hunger stamina cap as hungerPenalty, including equipment.
@@ -604,7 +605,7 @@ class Player extends A2dCharacter {
         clearTimeout(this.recoveryTimer);
         this.recoveryTimer = setTimeout(() => {
             this.healed = false;
-            console.log('time to heal again!')
+            debug?.('time to heal again!')
         }, 25000);
     }
 
@@ -631,7 +632,7 @@ class Player extends A2dCharacter {
     async fight(target: Character | null) {
         if (target) this.flags.path = [];
         for (let pet of this.pets) {
-            console.log(`pet ${pet.name} fights ${target?.name}`)
+            debug?.(`pet ${pet.name} fights ${target?.name}`)
             pet.pacifist = false;
             await pet.fight(target);
         };
@@ -643,14 +644,14 @@ class Player extends A2dCharacter {
         //         this.onTimer({ command: 'right attack', time: 10, repeat: true })
         //     }
         // }
-        console.log(`player fights: ${target?.name ?? 'no one.'}`)
+        debug?.(`player fights: ${target?.name ?? 'no one.'}`)
     }
 
     useWeapon(weapon: 'left hand' | 'right hand' | 'bow' | 'none') {
         this.activeEquipment['right hand'] = weapon == 'right hand';
         this.activeEquipment['left hand'] = weapon == 'left hand';
         this.activeEquipment['bow'] = weapon == 'bow';
-        console.log(`player using: ${weapon}`)
+        debug?.(`player using: ${weapon}`)
     }
 
     async right_attack(target: string | Character | null) {
@@ -728,7 +729,7 @@ class Player extends A2dCharacter {
             await this.pause(0.5)
             const actual_coordination = this.base_stats.coordination
             this.base_stats.coordination = Infinity  // we already did the coordination check
-            console.log(`Player shoots ${enemy.unique_id}`)
+            debug?.(`Player shoots ${enemy.unique_id}`)
             await this.attack(enemy, this.equipment['bow'], this.weaponDamage('bow', dam));
             this.base_stats.coordination = actual_coordination
             this.useWeapon('right hand');
@@ -778,7 +779,7 @@ class Player extends A2dCharacter {
 
     async encounter(character: Character) {
         if (!this.pets.includes(character)) {
-            console.log(`player encountered ${character.unique_id}`)
+            debug?.(`player encountered ${character.unique_id}`)
             if (!this.justMoved) {
                 this.color(green);
                 this.print(`${caps(character.name)} enters from ${character.backDirection ? `the ${character.backDirection}` : 'nowhere'}.`);
@@ -791,7 +792,7 @@ class Player extends A2dCharacter {
         this.print()
         this.print(this.location?.name)
         if (this.location?.description) {
-            console.log('location description', this.location?.description)
+            debug?.('location description', this.location?.description)
             this.color(magenta)
             let lineLength = 0;
             let words = this.location?.description.split(' ')
@@ -861,7 +862,7 @@ class Player extends A2dCharacter {
         }
         const following = path?.[0] === direction;
         if (!following) this.flags.path = [];
-        console.log('go!', direction)
+        debug?.('go!', direction)
         this.color(black)
         if (!this.location?.adjacent.has(direction)) {
             this.flags.path = [];
@@ -937,7 +938,7 @@ class Player extends A2dCharacter {
 
     async addPet(pet?: Character) {
         if (!pet) {
-            console.log('fake pet??')
+            debug?.('fake pet??')
             return
         } else if (this.pets.length >= this.max_pets) {
             this.color(gray)
@@ -946,7 +947,7 @@ class Player extends A2dCharacter {
         } else {
             this.pets.push(pet);
             pet.leader = this;
-            console.log(`${this.name} is a pacifist by default`)
+            debug?.(`${this.name} is a pacifist by default`)
             pet.pacifist = true;
             if (!pet.name) {
                 let yn = 'n';
@@ -962,10 +963,10 @@ class Player extends A2dCharacter {
                 if (this.leader.fighting) {
                     this.pacifist = false;
                     await this.fight(this.leader.findEnemy());
-                    console.log(`${this.leader.name}'s pet ${this.name} joins the fight against ${this.attackTarget?.name}.`)
+                    debug?.(`${this.leader.name}'s pet ${this.name} joins the fight against ${this.attackTarget?.name}.`)
                 } else {
                     await this.fight(null);
-                    console.log(`pet ${this.name} is idle`)
+                    debug?.(`pet ${this.name} is idle`)
                     this.pacifist = true;
                     this.clearEnemies();
                     // console.log(`${this.leader.name}'s pet ${this.name} is idle.`)
@@ -980,7 +981,7 @@ class Player extends A2dCharacter {
                 'attack'
             ).onAttack(async (attacker) => {
                 if (attacker == this) {
-                    console.log(`pet ${this.name} turns on its owner.`)
+                    debug?.(`pet ${this.name} turns on its owner.`)
                     pet.leader = '';
                     pet.off('slay').off('attack').off('idle').off('fight');
                     pet.pacifist = false;
@@ -1387,7 +1388,7 @@ class Player extends A2dCharacter {
     async spell(spellName: string) {
         this.color(black)
         if (this.abilities[spellName]) {
-            console.log(`casting ${spellName}`)
+            debug?.(`casting ${spellName}`)
             const target = this.game.combatManager.selectTarget(this);
             if (!target && spellName !== 'shield' && spellName !== 'bloodlust') {
                 this.print("There is no target for that spell.");
@@ -1395,8 +1396,8 @@ class Player extends A2dCharacter {
             }
             await spells[spellName].call(this, target ?? this);
         } else {
-            console.log(`${spellName} failed.`)
-            console.log(this.abilities)
+            debug?.(`${spellName} failed.`)
+            debug?.(this.abilities)
             this.print("You don't know that spell.")
         }
     }
@@ -1709,15 +1710,15 @@ class Player extends A2dCharacter {
         this.color(green)
         this.print(`you gain ${exp_gained} exp.`)
         this.experience += exp_gained;
-        console.log(this.name, 'slays', character.map(char => char.name).join(', '), 'for', gold_gained, 'gold and', exp_gained, 'exp')
+        debug?.(this.name, 'slays', character.map(char => char.name).join(', '), 'for', gold_gained, 'gold and', exp_gained, 'exp')
 
         // who else wants some??
-        console.log('enemies remaining', enemies_remaining?.map(char => char.name))
+        debug?.('enemies remaining', enemies_remaining?.map(char => char.name))
         if (enemies_remaining?.length) {
             await this.getKey(undefined, 'press any key...');
             // group them by name and list them
             this.print(printCharacters({ characters: enemies_remaining, capitalize: true }), 1);
-            console.log('-----------------', this.name, 'continutes to fight', printCharacters({ characters: enemies_remaining, capitalize: true }))
+            debug?.('-----------------', this.name, 'continutes to fight', printCharacters({ characters: enemies_remaining, capitalize: true }))
             this.print(`<black> ${enemies_remaining.length > 1 ? 'continue' : 'continues'} the attack!`)
             await this.fight(enemies_remaining[0]);
         } else {
@@ -1804,7 +1805,7 @@ class Player extends A2dCharacter {
             'acid': this.buff_damage_additive('acid') * multiplier,
             'sickness': this.buff_damage_additive('sickness') * multiplier,
         }
-        console.log(`weapon damage: ${JSON.stringify(dam)}`)
+        debug?.(`weapon damage: ${JSON.stringify(dam)}`)
         return dam;
     }
 
@@ -2097,7 +2098,7 @@ class Player extends A2dCharacter {
         if (character.pets) {
             for (let pet of character.pets) {
                 await this.addPet(this.game.addCharacter({ location: this.location, name: pet.key, ...pet }))
-                console.log(`pet ${pet.key} loaded at ${this.location}.`)
+                debug?.(`pet ${pet.key} loaded at ${this.location}.`)
             }
         }
         return this;

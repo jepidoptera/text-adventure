@@ -1,3 +1,4 @@
+import { debug } from '../../game/debug.js';
 import { randomChoice } from "../../game/utils.js";
 import { Buff } from "../../game/character.js";
 import { black, blue, green, cyan, red, magenta, orange, darkwhite, gray, brightblue, brightgreen, brightcyan, brightred, brightmagenta, yellow, white, qbColors } from "../../game/colors.js";
@@ -131,7 +132,7 @@ const buffs: { [key: string]: BuffCreator } = {
             const poisonDebuff = this.character.getBuff('poison')
             if (!poisonDebuff) return;
             poisonDebuff.power -= this.power / 10;
-            console.log(`poison reduced to ${poisonDebuff.power}`)
+            debug?.(`poison reduced to ${poisonDebuff.power}`)
             if (poisonDebuff.power <= 0) {
                 poisonDebuff.expire();
             }

@@ -1,3 +1,4 @@
+import { debug } from './debug.js';
 import { Container, Item } from "./item.js";
 import { Location, findPath } from "./location.js";
 import { GameState, withGameState } from "./game.js";
@@ -81,7 +82,7 @@ class Buff {
         return this;
     }
     async expire() {
-        console.log(`buff ${this.name} expires.`)
+        debug?.(`buff ${this.name} expires.`)
         await this._onExpire?.();
         this.character.removeBuff(this);
     }
@@ -331,7 +332,7 @@ class Character {
         this.friends = friends;
         this.abilities = powers;
         this.respawns = respawns;
-        console.log(`${this.name} ${this.respawns ? 'will' : "won't"} respawn.`)
+        debug?.(`${this.name} ${this.respawns ? 'will' : "won't"} respawn.`)
         this.respawnLocation = respawnLocation || this.location?.key;
         this.persist = persist;
         this.weaponName = weaponName || 'fist';
@@ -354,7 +355,7 @@ class Character {
             async function (enemy: Character) {
                 this.addEnemy(enemy);
                 if (!this.attackTarget) {
-                    console.log(`${this.unique_id} reacts to an attack from ${enemy.unique_id}.`)
+                    debug?.(`${this.unique_id} reacts to an attack from ${enemy.unique_id}.`)
                     this.action({ command: `repel ${enemy.unique_id}`, time: 5 });
                 }
             }
@@ -363,7 +364,7 @@ class Character {
             this.on('attack', async (enemy: Character) => {
                 for (let char of this.location?.characters ?? []) {
                     if (char != this && char.alignment && char.alignment === this.alignment) {
-                        console.log(`${char.unique_id} defends ${this.unique_id}!`)
+                        debug?.(`${char.unique_id} defends ${this.unique_id}!`)
                         char.addEnemy(enemy);
                     }
                 }
@@ -383,7 +384,7 @@ class Character {
     async addBuff(buff: Buff) {
         if (!buff) return;
         await buff.apply(this);
-        console.log(`applying buff ${buff.name} to ${this.name}`)  // (${Object.keys(buff.times).reduce((prev, curr) => `${prev} ${curr}: ${buff.times[curr as BaseStats]}`, '')})`)
+        debug?.(`applying buff ${buff.name} to ${this.name}`)  // (${Object.keys(buff.times).reduce((prev, curr) => `${prev} ${curr}: ${buff.times[curr as BaseStats]}`, '')})`)
         if (this.buffs[buff.name]) {
             this.buffs[buff.name] = this.buffs[buff.name].combine(buff);
         } else {
@@ -394,7 +395,7 @@ class Character {
 
     removeBuff(buff: string | Buff) {
         if (typeof buff === 'string') buff = this.buffs[buff];
-        console.log(`removing buff ${buff.name} from ${this.name}`)
+        debug?.(`removing buff ${buff.name} from ${this.name}`)
         delete this.buffs[buff.name];
     }
 
@@ -486,7 +487,7 @@ class Character {
         const subtract = highRandom(this.buff_defense_additive(damageType));
         const multiplier = this.buff_defense_multiplier(damageType);
         if (subtract != 0 || multiplier != 1) {
-            console.log(`${Math.round(baseAmount * 10) / 10} ${damageType} damage ${subtract ? `reduced by ${subtract} and` : ''} ${multiplier > 1 ? `divided by ${multiplier}` : `multiplied by ${1 / multiplier}`} = ${Math.round((baseAmount - subtract) / multiplier * 10) / 10}`)
+            debug?.(`${Math.round(baseAmount * 10) / 10} ${damageType} damage ${subtract ? `reduced by ${subtract} and` : ''} ${multiplier > 1 ? `divided by ${multiplier}` : `multiplied by ${1 / multiplier}`} = ${Math.round((baseAmount - subtract) / multiplier * 10) / 10}`)
         }
         return Math.max((baseAmount - subtract) / multiplier, 0);
     }
@@ -542,19 +543,19 @@ class Character {
         if (enemy === null) {
             // End combat for this character
             this.game.combatManager.endCombat(this);
-            console.log(`${this.name} is at peace (fight(null)).`)
+            debug?.(`${this.name} is at peace (fight(null)).`)
             this.offTimer('repel')
             this.offTimer('attack')
             this.remove_action('attack');
             return;
         } else {
             if (enemy !== this && !enemy.dead && enemy.location == this.location) {
-                console.log(`${this.unique_id} fights ${enemy?.unique_id} at ${this.location?.key}.`)
+                debug?.(`${this.unique_id} fights ${enemy?.unique_id} at ${this.location?.key}.`)
                 // Use combat manager to initiate combat
                 this.game.combatManager.initiateCombat(this, enemy);
 
                 if (!this.hasTimer('attack')) {
-                    console.log(`${this.name} intiates attack against ${enemy.name}.`)
+                    debug?.(`${this.name} intiates attack against ${enemy.name}.`)
                     this.clear_actions();
                     this.onTimer({ command: 'attack', time: 10, repeat: true });
                 }
@@ -658,7 +659,7 @@ class Character {
         if (!item) return;
         if (!location) location = this.location || undefined;
         if (!location) return;
-        console.log(`${this.name} gets ${item.name} (quantity ${item.quantity})`);
+        debug?.(`${this.name} gets ${item.name} (quantity ${item.quantity})`);
         const moved = location.transfer(item, this.inventory, quantity ?? item.quantity);
         if (moved) await moved.acquire(this);
     }
@@ -747,10 +748,10 @@ class Character {
         if (!from) return false;
         const newLocation = from.adjacent.get(direction);
         if (!from.adjacent?.has(direction)) {
-            console.log(`Can't go ${direction} from ${from.name}.`)
+            debug?.(`Can't go ${direction} from ${from.name}.`)
             return false;
         } else if (!newLocation) {
-            console.log(`Unexpected error: ${direction} exists but location is undefined.`);
+            console.warn(`Unexpected error: ${direction} exists but location is undefined.`);
             return false;
         } else if (!this.canFit(newLocation)) {
             // console.log(`Can't go ${direction} from ${from.name} because it's too crowded.`)
@@ -768,7 +769,7 @@ class Character {
     async go(direction: string): Promise<void> {
         // no check is performed here, so can_go should be called first
         if (!this.location) return
-        console.log(`${this.unique_id} goes ${direction}`)
+        debug?.(`${this.unique_id} goes ${direction}`)
         const newLocation = this.location.adjacent.get(direction);
         if (newLocation) {
             this.backDirection = Array.from(newLocation.adjacent?.keys()).find(key => newLocation.adjacent?.get(key) === this.location) || '';
@@ -785,16 +786,16 @@ class Character {
         this.blockedStep = undefined;
         if (location == null) {
             delete this.flags.destination;
-            console.log(`${this.name} goes nowhere.`)
+            debug?.(`${this.name} goes nowhere.`)
             this.actionQueue = [];
             return;
         }
         if (typeof location === 'string') {
             const loc = this.game.find_location(location);
             if (loc) { location = loc }
-            else { console.log(`${location} not found.`); return this }
+            else { console.warn(`${location} not found.`); return this }
         }
-        console.log(`${this.name} goes to ${location.name} from ${this.location?.name}`)
+        debug?.(`${this.name} goes to ${location.name} from ${this.location?.name}`)
         this.planRoute(location, requestedEnemy);
         return this;
     }
@@ -852,7 +853,7 @@ class Character {
         this.hp = Math.min(this.hp, 0);
         await this._onDeath?.(cause);
         if (!this.dead) return;
-        console.log(`${this.name} dies from ${cause?.name ?? 'no reason'}.`)
+        debug?.(`${this.name} dies from ${cause?.name ?? 'no reason'}.`)
         this.actionQueue = [];
         this.reactionQueue = [];
         delete this.flags.destination;
@@ -874,7 +875,7 @@ class Character {
         }
         if (this.respawns) {
             this.respawnCountdown = this.respawnTime;
-            console.log(`${this.name} respawning in ${this.respawnCountdown} seconds from ${this.location?.name}`);
+            debug?.(`${this.name} respawning in ${this.respawnCountdown} seconds from ${this.location?.name}`);
         }
         this.location?.removeCharacter(this);
         this.location = null;
@@ -891,20 +892,20 @@ class Character {
         this.time = 0;
         const location = randomChoice(this.game.find_all_locations(this.respawnLocation?.toString() ?? '0'))
         if (location) {
-            console.log(`${this.name} respawns at ${location.name}`)
+            debug?.(`${this.name} respawns at ${location.name}`)
             await this.relocate(location);
             this.hp = this.max_hp;
             this.mp = this.max_mp;
             this.sp = this.max_sp;
         } else {
-            console.log(`${this.name} is lost forever.`)
+            debug?.(`${this.name} is lost forever.`)
         }
     }
 
     autoheal() {
         if (this.hp < this.max_hp && !this.fighting) {
             this.recoverStats({ hp: this.hp_recharge * this.max_hp, mp: this.mp_recharge * this.max_mp, sp: this.sp_recharge * this.max_sp });
-            console.log(`${this.name} heals to ${this.hp} hp`)
+            debug?.(`${this.name} heals to ${this.hp} hp`)
         }
     }
 
@@ -1037,10 +1038,10 @@ class Character {
         const allow = this._allowDeparture ? await this._allowDeparture?.(character, direction) : true;
         if (allow && this.attackTarget == character && this.chase) {
             // give chase
-            console.log(`${this.name} chases ${character.name} ${direction}!`)
+            debug?.(`${this.name} chases ${character.name} ${direction}!`)
             this.action({ command: `go ${direction}` });
         } else if (allow && this.following == character.name) {
-            console.log(`${this.name} follows ${character.name} ${direction}!`)
+            debug?.(`${this.name} follows ${character.name} ${direction}!`)
             this.push_action({ command: `go ${direction}` });
         }
         return allow;
@@ -1069,7 +1070,7 @@ class Character {
     action({ command, time = 10 }: { command: string, time?: number }) {
         this.actionQueue = [{ command, time }];
         // this.time = 0;
-        console.log(`${this.unique_id} actions ${command} in ${time} deci-seconds.`)
+        debug?.(`${this.unique_id} actions ${command} in ${time} deci-seconds.`)
     }
 
     push_action({ command, time = 10 }: { command: string, time?: number }) {
@@ -1151,7 +1152,7 @@ class Character {
                 if (enemy && !enemy.dead) await this.fight(enemy);
             }
         } else if (verb == 'repel') {
-            console.log(`${this.name} repels ${args}`)
+            debug?.(`${this.name} repels ${args}`)
             const attacker = args ? this.game.find_character(args) : this.attackTarget;
             if (attacker) await this.repel(attacker);
         } else if (verb == 'recover') {
@@ -1172,9 +1173,9 @@ class Character {
         if (!target) target = this.attackTarget;
         // target.action({ command: `repel ${this.unique_id}`, time: 5 });
         if (!target || target.dead || this.dead) {
-            console.log(`${this.unique_id} can't attack ${target?.unique_id ?? 'nobody'}.`)
-            if (target?.dead) { console.log(`${target.name} is dead.`) }
-            if (this.dead) { console.log(`${this.name} is dead.`) }
+            debug?.(`${this.unique_id} can't attack ${target?.unique_id ?? 'nobody'}.`)
+            if (target?.dead) { debug?.(`${target.name} is dead.`) }
+            if (this.dead) { debug?.(`${this.name} is dead.`) }
             return;
         }
         target.interruptRest?.();
@@ -1185,26 +1186,26 @@ class Character {
         // hit or not
         const accuracy = this.accuracy;
         const evasion = target.evasion;
-        console.log(`${this.name} coordination ${this.coordination} attempts to hit ${target.name} agility ${target.agility}`)
+        debug?.(`${this.name} coordination ${this.coordination} attempts to hit ${target.name} agility ${target.agility}`)
         if (accuracy < evasion || (target.invisible > 0 && Math.random() * 4 > 1)) {
-            console.log(`${this.name} misses ${target.name} (${accuracy} < ${evasion})!`);
+            debug?.(`${this.name} misses ${target.name} (${accuracy} < ${evasion})!`);
             if (this.location?.playerPresent)
                 this.game.print(this.describeAttack(target, weaponName, weaponType, -1));
             return;
         }
-        console.log(`${this.name} hits ${target.name} (${accuracy} > ${evasion})!`);
+        debug?.(`${this.name} hits ${target.name} (${accuracy} > ${evasion})!`);
 
         let damage: Partial<{ [key in DamageTypes]: number }> = Object.fromEntries(Object.keys(damage_potential).map(key => [
             key, Math.max(this.modify_outgoing_damage(damage_potential[key as DamageTypes] ?? 0, key as DamageTypes), 0)
         ]));
-        console.log(`${this.name} attacks with {${Object.entries(damage).map(([key, value]) => `${key}: ${value}`).join(', ')}}`)
+        debug?.(`${this.name} attacks with {${Object.entries(damage).map(([key, value]) => `${key}: ${value}`).join(', ')}}`)
         for (let key of Object.keys(damage_potential)) {
             if (damage[key as DamageTypes] === 0) continue;
             const damKey = key as DamageTypes;
             damage[damKey] = highRandom(damage[damKey] || 0);
             damage[damKey] = target.modify_incoming_damage(damage[damKey], key as DamageTypes)
             damage[damKey] = damage[damKey] < 0 ? 0 : damage[damKey]
-            console.log(`${this.name} does ${damage[damKey]} ${key} damage to ${target.name}`)
+            debug?.(`${this.name} does ${damage[damKey]} ${key} damage to ${target.name}`)
         }
 
         //Damage total
@@ -1226,14 +1227,14 @@ class Character {
         }
         let tdam = Object.values(damage).reduce((prev, curr) => prev + curr, 0)
         this.hp -= tdam;
-        console.log(`${this.name} takes ${tdam} damage from ${cause.name || cause}, ${this.hp} hp left.`)
+        debug?.(`${this.name} takes ${tdam} damage from ${cause.name || cause}, ${this.hp} hp left.`)
         if (this.hp <= 0) {
             await this.die(cause);
         }
     }
 
     describeAttack(target: Character, weaponName: string, weaponType: string, damage: number, call_attack = false): string {
-        console.log(`${this.name} hits ${target.name} for ${damage} damage!`)
+        debug?.(`${this.name} hits ${target.name} for ${damage} damage!`)
         let does = '';
         if (damage < 0) {
             return `${this.name} misses ${target.name}!`;
@@ -1248,7 +1249,7 @@ class Character {
     async repel(attacker: Character) {
         this.addEnemy(attacker);
         if (!this.hasAttackTarget) {
-            console.log(`${this.unique_id} fights back against ${attacker.unique_id}!`)
+            debug?.(`${this.unique_id} fights back against ${attacker.unique_id}!`)
             await this.fight(attacker);
         }
     }
@@ -1267,7 +1268,7 @@ class Character {
         if (!this.hasAttackTarget) {
             let enemy = this.findEnemy();
             if (enemy) {
-                console.log(`${this.name} picks a fight with ${enemy.name}.`)
+                debug?.(`${this.name} picks a fight with ${enemy.name}.`)
                 await this.fight(enemy);
             } else {
                 this.offTimer('attack');

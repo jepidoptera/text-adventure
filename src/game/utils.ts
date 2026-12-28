@@ -82,7 +82,7 @@ function randomChoice<T>(arr: T[], weights: { [K in keyof T & string]: number } 
     }
 
     if (totalWeight === 0) {
-        console.log("randomChoice warning: total weight should be greater than 0.\n", arr, weights);
+        console.warn("randomChoice warning: total weight should be greater than 0.\n", arr, weights);
     }
 
     const random = Math.random() * totalWeight;

@@ -1,3 +1,4 @@
+import { debug } from './debug.js';
 import type { WebSocket } from 'ws';
 import { Landmark, Location } from './location.js';
 import { Item, ItemParams, Container } from './item.js'
@@ -109,6 +110,12 @@ abstract class GameState {
         this.batchCommands.push({ command: 'color', fg, bg });
     }
 
+    flushOutput() {
+        if (!this.batchCommands.length) return;
+        this.send(this.batchCommands);
+        this.batchCommands = [];
+    }
+
     optionBox({
         title,
         options,
@@ -120,15 +127,14 @@ abstract class GameState {
         colors?: { box: { fg: string, bg: string }, text: { fg: string, bg: string }, background: string },
         default_option?: number
     }) {
-        console.log(options);
+        debug?.(options);
         this.currentSessionID = generateSessionID()
-        this.send(this.batchCommands);
-        this.batchCommands = [];
+        this.flushOutput();
         const command = { command: 'optionBox', title, options, colors, default_option, sessionID: this.currentSessionID }
         this.send([command]);
         return new Promise<number>((resolve) => {
             this.on_input = (response: string) => {
-                console.log(response);
+                debug?.(response);
                 this.endPrompt();
                 resolve(parseInt(response));
             };
@@ -136,8 +142,7 @@ abstract class GameState {
     }
 
     input(prompt: string = ''): Promise<string> {
-        this.send(this.batchCommands);
-        this.batchCommands = [];
+        this.flushOutput();
         this.currentSessionID = generateSessionID();
         this.send([{ command: 'input', prompt, sessionID: this.currentSessionID }]);
         return new Promise<string>((resolve) => {
@@ -153,15 +158,14 @@ abstract class GameState {
         if (options) {
             options = options.map(option => option.slice(0, 1).toLowerCase());
         }
-        this.send(this.batchCommands);
-        this.batchCommands = [];
+        this.flushOutput();
         this.currentSessionID = generateSessionID();
         const command = { command: 'getKey', options, prompt, sessionID: this.currentSessionID }
         this.send([command]);
-        console.log('waiting for key');
+        debug?.('waiting for key');
         return new Promise<string>((resolve) => {
             this.on_input = (input: string) => {
-                console.log('got key', input);
+                debug?.('got key', input);
                 if (!options || options.includes(input.toLowerCase())) {
                     this.endPrompt();
                     resolve(input);
@@ -174,8 +178,7 @@ abstract class GameState {
     }
 
     pause(seconds: number) {
-        this.send(this.batchCommands);
-        this.batchCommands = [];
+        this.flushOutput();
         return new Promise(resolve => setTimeout(resolve, seconds * 1000));
     }
 
@@ -357,7 +360,7 @@ abstract class GameState {
             flags: { [key: string]: any }
         }
     ) {
-        console.log('loading scenario');
+        debug?.('loading scenario');
         this.locations.clear();
         this.assignedIds.clear();
         this.reservedIds.clear();
@@ -384,12 +387,12 @@ abstract class GameState {
             }));
         }
         for (let [key, location] of this.locations.entries()) {
-            console.log(`loading location ${key}`);
+            debug?.(`loading location ${key}`);
             const temp = scenario.locations[key];
             for (let [direction, adjacent] of Object.entries(temp.adjacent || {})) {
                 const neighbor = this.find_location(adjacent.toString());
                 if (neighbor) location.adjacent.set(direction, neighbor);
-                else (console.log(`could not find location ${adjacent} ${direction} of ${location.name}`));
+                else (debug?.(`could not find location ${adjacent} ${direction} of ${location.name}`));
             }
             for (let character of temp.characters || []) {
                 if (!character.isPlayer) {
@@ -405,12 +408,12 @@ abstract class GameState {
                     });
                     if (newCharacter && character.enemies) {
                         newCharacter.enemies = character.enemies;
-                        console.log(`${newCharacter.key} has enemies ${newCharacter.enemies}`);
+                        debug?.(`${newCharacter.key} has enemies ${newCharacter.enemies}`);
                     }
                 } else {
-                    console.log(`found player at ${location.name}`);
+                    debug?.(`found player at ${location.name}`);
                     this.playerData = { location: location, ...character };
-                    console.log(this.playerData);
+                    debug?.(this.playerData);
                 }
             }
             for (let landmark of temp.landmarks || []) {
@@ -436,7 +439,7 @@ abstract class GameState {
         const character = roster.find(c => c.unique_id.toLowerCase() === name)
             ?? roster.find(c => c.key.toLowerCase() === name || c.name.toLowerCase() === name) ?? null;
         if (!character) {
-            console.log(`could not find character ${name}`);
+            debug?.(`could not find character ${name}`);
         }
         return character;
     }
@@ -498,7 +501,7 @@ abstract class GameState {
     ) {
 
         if (!Object.keys(this.characterTemplates).includes(key.toString())) {
-            console.log('invalid character name', key);
+            console.warn('invalid character name', key);
             return;
         }
         // Character.save omits the name when it matches the template key.
@@ -548,7 +551,7 @@ abstract class GameState {
         if (newCharacter?.respawns && newLocation && !respawnLocation) {
             newCharacter.respawnLocation = newLocation.key
         }
-        console.log(`Created ${newCharacter.key} with name ${newCharacter.name} at ${newLocation?.name}`)
+        debug?.(`Created ${newCharacter.key} with name ${newCharacter.name} at ${newLocation?.name}`)
         return newCharacter;
     }
 
@@ -560,7 +563,7 @@ abstract class GameState {
             character = this.find_character(character) || null;
         }
         if (!character) {
-            console.log('character not found');
+            console.warn('character not found');
             return;
         }
         character.location?.removeCharacter(character);
@@ -575,7 +578,7 @@ abstract class GameState {
         name = name.toString().toLowerCase();
         const location = Array.from(this.locations.values()).find(location => location.name.toLowerCase() === name || location.key == name) || null;
         if (!location) {
-            console.log(`could not find location ${name}`);
+            debug?.(`could not find location ${name}`);
         }
         return location;
     }
@@ -608,7 +611,7 @@ abstract class GameState {
         }
     ) {
         if (!Object.keys(this.locationTemplates).includes(name.toString())) {
-            console.log('invalid location name', name);
+            console.warn('invalid location name', name);
             return;
         }
         const newLocation = this.locationTemplates[name as keyof typeof this.locationTemplates](this, { x, y });
@@ -623,7 +626,7 @@ abstract class GameState {
 
     addLandmark<K extends keyof this['landmarkTemplates']>(name: string, location: Location, args?: any) {
         if (!name || !Object.keys(this.landmarkTemplates).includes(name.toString())) {
-            console.log('invalid landmark name', name);
+            console.warn('invalid landmark name', name);
             return;
         }
         const newLandmark = this.landmarkTemplates[name as keyof typeof this.landmarkTemplates](this, args);
@@ -640,7 +643,7 @@ abstract class GameState {
             location = this.find_location(location);
         }
         if (!location) {
-            console.log('location not found');
+            console.warn('location not found');
             return;
         }
         this.locations.delete(location.key);
@@ -659,7 +662,7 @@ abstract class GameState {
     ) {
         if (!(quantity > 0)) return;
         if (!Object.keys(this.itemTemplates).includes(name.toString())) {
-            console.log('invalid item name', name);
+            console.warn('invalid item name', name);
             return;
         }
         const newItem = this.itemTemplates[name as keyof typeof this.itemTemplates](this);
@@ -772,7 +775,7 @@ abstract class GameState {
             loc2.adjacent.set(oppositeDirection[portalDirection], loc1)
             portalLocations.push(`${loc1.key.split(' ')[1]}-${loc2.key.split(' ')[1]}`)
         }
-        console.log(`portal locations: ${portalLocations.join(', ')}`)
+        debug?.(`portal locations: ${portalLocations.join(', ')}`)
 
         return Array.from(grid.values())
     }

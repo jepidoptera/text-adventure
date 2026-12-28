@@ -1,3 +1,4 @@
+import { debug } from '../../game/debug.js';
 import { Location } from "../../game/location.js";
 import { combatName, isPet } from "./combat-names.js";
 import { Character, CharacterParams, pronouns, DamageTypes, damageTypesList } from "../../game/character.js";
@@ -291,7 +292,7 @@ class A2dCharacter extends Character {
 
     get spellChance(): boolean {
         const chance = this._spellChance ? this._spellChance() : true;
-        console.log(`${this.name} spell chance: ${chance}`)
+        debug?.(`${this.name} spell chance: ${chance}`)
         return chance
     }
 
@@ -311,7 +312,7 @@ class A2dCharacter extends Character {
         damage: number,
         call_attack: boolean = false
     ): string {
-        console.log(`${this.unique_id} attacking ${target.name} with ${weaponName} (${attackVerb}): ${damage} damage`)
+        debug?.(`${this.unique_id} attacking ${target.name} with ${weaponName} (${attackVerb}): ${damage} damage`)
         const DT = (damage / target.max_hp) * 100
 
         if (attackVerb === 'sword') attackVerb = randomChoice(['stab', 'slice'])
@@ -592,7 +593,7 @@ const actions = {
                     bounds.includes(goLocation.key.toString())
                     || bounds.includes(goLocation.name.toLowerCase())
                 )) {
-                    console.log(`${this.name} turned back at ${goLocation.name}`)
+                    debug?.(`${this.name} turned back at ${goLocation.name}`)
                     return;
                 } else this.push_action({ command: `go ${goDirection}` });
             } else {
@@ -1440,7 +1441,7 @@ const characters = {
             this.print("armor merchant lets out a strangled cry as he dies.  The blacksmith is pissed.");
             const blacksmith = this.game.find_character('blacksmith')
             if (!blacksmith) {
-                console.log('character "blacksmith" not found.')
+                console.warn('character "blacksmith" not found.')
                 return
             }
             blacksmith.hostile = true
@@ -2171,7 +2172,7 @@ const characters = {
         }).onEncounter(async function (character) {
             if (character.alignment !== this.alignment && !hasPass(character)) {
                 if (character.pacifist) {
-                    console.log(`${character.name} is a pacifist and won't attack the dark angel.`);
+                    debug?.(`${character.name} is a pacifist and won't attack the dark angel.`);
                 }
                 await this.fight(character)
             }
@@ -2283,7 +2284,7 @@ const characters = {
                     if (stronghold) {
                         this.flags.path = this.findPath(stronghold);
                     } else {
-                        console.log('Orcish stronghold not found!');
+                        console.warn('Orcish stronghold not found!');
                     }
                     await this.go(this.flags.path.shift());
                 } else {
@@ -2890,7 +2891,7 @@ const characters = {
                 let dam = highRandom(65)
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'sharp') || 0
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'poison') || 0
-                console.log('poison damage =', dam)
+                debug?.('poison damage =', dam)
                 await this.fight(randomChoice(this.location?.characters.filter(c => c != this && c.alignment != 'fairy') ?? []))
                 if (this.location?.playerPresent) {
                     if (this.attackTarget?.isPlayer) {
@@ -3004,10 +3005,10 @@ const characters = {
                     termite.respawns = false;
                     termite.onIdle(async function () {
                         if (!this.location?.playerPresent && Math.random() < 1 / 4) {
-                            console.log('termite soldier dies in darkness.')
+                            debug?.('termite soldier dies in darkness.')
                             await this.die()
                         } else if (!this.fighting) {
-                            console.log('termite soldier wanders.')
+                            debug?.('termite soldier wanders.')
                             this.action({ command: randomChoice(Array.from(this.location?.adjacent.keys() ?? [])) })
                         }
                     })
@@ -3024,11 +3025,11 @@ const characters = {
                         { key: 'termite soldier', respawns: false, location: character.location! }
                     )?.onIdle(async function () {
                         if (!this.fighting) {
-                            console.log('termite soldier dies, because the fight is over.')
+                            debug?.('termite soldier dies, because the fight is over.')
                             await this.die()
                         }
                     }).fight(character)
-                    console.log('termite soldier spawn a helper.')
+                    debug?.('termite soldier spawn a helper.')
                 }
             }
         }).onIdle(
@@ -3604,7 +3605,7 @@ const characters = {
                             // fight Ieadon
                             const ieadon = this.game.find_character('Ieadon');
                             if (!ieadon) {
-                                console.log('Character Ieadon not found.')
+                                console.warn('Character Ieadon not found.')
                                 return;
                             }
                             for (let a = 0; a < 5; a++) {
@@ -3712,7 +3713,7 @@ const characters = {
             }
             const eldfarl = this.game.find_character('eldfarl')
             if (!eldfarl) {
-                console.log('character Eldfarl not found.')
+                console.warn('character Eldfarl not found.')
                 return
             }
             eldfarl.location = this.location;
@@ -4330,7 +4331,7 @@ const characters = {
                 const elite_squad = this.game.find_all_characters('elite guard');
                 for (let guard of elite_squad) {
                     guard.flags.desert_post = true;
-                    console.log(`${guard.unique_id} dispatches to new post.`)
+                    debug?.(`${guard.unique_id} dispatches to new post.`)
                 }
                 await elite_squad[0].goto('Eastern Bulwark');
                 await elite_squad[1].goto('Desert Outpost');
@@ -4673,7 +4674,7 @@ const characters = {
             pronouns: { "subject": "he", "object": "him", "possessive": "his" },
             pacifist: true,
         }).off('attack').onAttack(async function (character: Character) {
-            console.log(this.key, 'onAttack')
+            debug?.(this.key, 'onAttack')
             if (character.isPlayer) {
                 const player = character as Player
                 this.print("YOU DUMB CRAP!")
@@ -5473,13 +5474,13 @@ const characters = {
             if (blobin && grogren && stronghold) {
                 await blobin.relocate(stronghold)
                 await grogren.relocate(stronghold)
-                console.log('Blobin and Grogren moved to barracks')
+                debug?.('Blobin and Grogren moved to barracks')
             } else if (!blobin) {
-                console.log('Blobin not found')
+                console.warn('Blobin not found')
             } else if (!grogren) {
-                console.log('Grogren not found')
+                console.warn('Grogren not found')
             } else if (!stronghold) {
-                console.log('Orc stronghold not found')
+                console.warn('Orc stronghold not found')
             }
             await clearEmissaryRoute(this.game);
             this.game.addCharacter({ key: 'orc_emissary', location: emissaryJunction })
@@ -5626,7 +5627,7 @@ const characters = {
                 let dam = highRandom(50)
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'sharp') || 0
                 dam = this.attackTarget?.modify_incoming_damage(dam, 'poison') || 0
-                console.log('poison damage =', dam)
+                debug?.('poison damage =', dam)
                 if (this.location?.playerPresent) {
                     if (this.attackTarget?.isPlayer) {
                         this.print("Mutant hedgehog shoots its poisoned spikes at you!", 1)
@@ -5635,7 +5636,7 @@ const characters = {
                     }
                 }
                 await this.attackTarget?.addBuff(getBuff('poison')({ power: dam, duration: dam }))
-                console.log(`duration: ${this.attackTarget?.getBuff('poison')?.duration}`)
+                debug?.(`duration: ${this.attackTarget?.getBuff('poison')?.duration}`)
             }
         })
     },
@@ -5716,7 +5717,7 @@ const characters = {
                     this.print(this.describeAttack(this.attackTarget!, 'blue fire', 'fire', dam));
                 }
                 this.attackTarget?.hurt({ fire: dam }, this);
-                console.log('fire damage =', dam);
+                debug?.('fire damage =', dam);
             }
         })
     },

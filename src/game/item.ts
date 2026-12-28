@@ -1,3 +1,4 @@
+import { debug } from './debug.js';
 import { GameState, withGameState } from "./game.js";
 import { Character, DamageTypes, Buff, BaseStats, BuffModifiers } from "./character.js";
 import { plural } from "./utils.js";
@@ -253,7 +254,7 @@ class Container {
 
         if (item.quantity > removeQuantity) {
             item.quantity -= removeQuantity;
-            console.log(`removing ${removeQuantity} ${itemName}. ${item.quantity} left.`)
+            debug?.(`removing ${removeQuantity} ${itemName}. ${item.quantity} left.`)
         } else {
             // remove all
             this.items = this.items.filter(i => i.name !== itemName);

@@ -1,3 +1,4 @@
+import { debug } from '../../game/debug.js';
 import { Item } from "../../game/item.js";
 import { black, blue, green, cyan, red, magenta, orange, darkwhite, gray, brightblue, brightgreen, brightcyan, brightred, brightmagenta, yellow, white, qbColors } from "../../game/colors.js";
 import { Character, Buff, DamageTypes } from "../../game/character.js";
@@ -1302,7 +1303,7 @@ const items = {
                         const buff = this;
                         this.character.onDealDamage(async function () {
                             buff.duration -= 1;
-                            console.log(`lute debuff duration remaining: ${buff.duration}`)
+                            debug?.(`lute debuff duration remaining: ${buff.duration}`)
                             if (buff.duration === 0) {
                                 buff.expire();
                                 this.removeBuff(buff);

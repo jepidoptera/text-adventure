@@ -1,3 +1,4 @@
+import { debug } from './debug.js';
 import { Character } from './character.js';
 import { GameState } from './game.js';
 import { Location } from './location.js';
@@ -109,13 +110,13 @@ class Combat {
 
     private startCombat(): void {
         this.active = true;
-        console.log(`Combat started at ${this.location.name}`);
+        debug?.(`Combat started at ${this.location.name}`);
         
     }
 
     private endCombat(): void {
         this.active = false;
-        console.log(`Combat ended at ${this.location.name}`);
+        debug?.(`Combat ended at ${this.location.name}`);
         
         // Clean up combat timers
         for (const participant of this.participants) {
@@ -159,7 +160,7 @@ class CombatManager {
 
     initiateCombat(attacker: Character, target: Character): void {
         if (!attacker.location || attacker.location !== target.location) {
-            console.log(`Cannot initiate combat - characters not in same location`);
+            debug?.(`Cannot initiate combat - characters not in same location`);
             return;
         }
 
@@ -176,7 +177,7 @@ class CombatManager {
         // Set attack targets
         attacker.attackTarget = target;
         
-        console.log(`${attacker.name} initiates combat with ${target.name}`);
+        debug?.(`${attacker.name} initiates combat with ${target.name}`);
     }
 
     addHostility(attacker: Character, target: Character): void {

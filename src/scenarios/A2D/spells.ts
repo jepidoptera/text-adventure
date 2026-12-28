@@ -1,3 +1,4 @@
+import { debug } from '../../game/debug.js';
 import { combatName } from './combat-names.js';
 import { Character, DamageTypes } from '../../game/character.js';
 import { A2dCharacter } from './characters.js';
@@ -159,7 +160,7 @@ function damageSpell({ spellName, damage, accuracy, damageType, attackVerb, dama
         ) ?? [];
         let hit = accuracy > target.evasion;
         if (!hit) {
-            console.log(`${target.name} dodges ${spellName}!`)
+            debug?.(`${target.name} dodges ${spellName}!`)
             const otherEnemies = otherTargets();
             for (const char of otherEnemies) {
                 if (Math.random() * char.agility / 2 < highRandom(damage_overflow * 2)) {
@@ -174,7 +175,7 @@ function damageSpell({ spellName, damage, accuracy, damageType, attackVerb, dama
         }
         if (hit) {
             damage = Math.max(target.modify_incoming_damage(damage, damageType), 0);
-            console.log(`${target.name} is hit by ${spellName} for ${damage} ${damageType} damage!`)
+            debug?.(`${target.name} is hit by ${spellName} for ${damage} ${damageType} damage!`)
             if (this.location?.playerPresent) {
                 this.game.color(damage ? black : gray)
                 this.game.print(this.describeAttack(target, spellName, attackVerb, damage, false))
@@ -186,10 +187,10 @@ function damageSpell({ spellName, damage, accuracy, damageType, attackVerb, dama
         if (damage >= target.hp) {
             casualties.push(target)
             damage = (damage - target.hp) * damage_overflow
-            console.log(`${target.name} is dead from ${spellName}!`)
+            debug?.(`${target.name} is dead from ${spellName}!`)
             if (damage_overflow) {
                 const otherEnemies = otherTargets();
-                console.log(`damage overflows to ${otherEnemies.length} remaining enemies`)
+                debug?.(`damage overflows to ${otherEnemies.length} remaining enemies`)
                 const newTarget = randomChoice(otherEnemies)
                 if (newTarget) {
                     await damageSpell({ spellName, damage, accuracy, damageType, attackVerb: attackVerb, damage_overflow, casualties }).call(this, newTarget)

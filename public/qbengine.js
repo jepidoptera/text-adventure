@@ -37,6 +37,8 @@ let keepAliveInterval;
 let inputBuffer = [];
 let keyCallbacks = [];
 const isA3 = new URLSearchParams(location.search).get('scenario')?.toUpperCase() === 'A3';
+const debug = typeof location !== 'undefined' && new URLSearchParams(location.search).get('debug') === '1'
+    ? console.log.bind(console) : undefined;
 if (isA3) document.title = 'Adventure 3 Delux';
 const tokenKey = isA3 ? 'a3Token' : 'gameToken';
 let token = localStorage.getItem(tokenKey) || null;
@@ -332,7 +334,7 @@ async function optionBox(
     }
     color(...previousColors);
     quote('');
-    console.log('chose', options[selected]);
+    debug?.('chose', options[selected]);
     return selected;
 }
 
@@ -350,7 +352,7 @@ function clear() {
 
 async function processResponse(batch) {
     for (const line of batch) {
-        console.log(line);
+        debug?.(line);
 
         // Check if the command is input-related and has a sessionID
         if (line.sessionID) {
@@ -433,7 +435,7 @@ function initializeWebSocket() {
     let lastReply = Date.now();
 
     socket.onopen = function () {
-        console.log('Connected to WebSocket server');
+        debug?.('Connected to WebSocket server');
         clearInterval(keepAliveInterval);
 
         // Call the reconnection handler to clean up any previous state
@@ -470,10 +472,6 @@ function initializeWebSocket() {
             token = response.token;
             localStorage.setItem(tokenKey, token);
 
-        } else if (Array.isArray(response)) {
-            // Server sent cached output for reconnection
-            console.log('Processing cached output...');
-            await processResponse(response);
         } else {
             // Process regular game commands
             await processResponse(response);
@@ -481,7 +479,7 @@ function initializeWebSocket() {
     };
 
     socket.onclose = function (event) {
-        console.log('Disconnected from WebSocket server');
+        debug?.('Disconnected from WebSocket server');
         clearInterval(keepAliveInterval);
         if (event.code === 4001) return;
         // Attempt to reconnect after a delay

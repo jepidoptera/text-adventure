@@ -1,3 +1,4 @@
+import { debug } from '../../game/debug.js';
 import { gliderAvailable } from "./utils.js";
 import { Landmark } from "../../game/location.js";
 import { Item, Container } from "../../game/item.js";
@@ -186,13 +187,13 @@ const landmarks: { [key: string]: (...args: any[]) => Landmark } = {
             await this.game.pause(1); this.game.print(".");
             // sort and join ingredients
             const contents = this.contents.items.map(i => i.name).sort().join(', ')
-            console.log('mixing', contents)
+            debug?.('mixing', contents)
             const potionName = potions.get(contents);
             if (potionName) {
                 // made something
                 this.contents.clear()
                 const potion = this.game.addItem({ name: potionName });
-                console.log(`created: ${potionName}`)
+                debug?.(`created: ${potionName}`)
                 player.inventory.add(potion);
                 this.game.print(`You remove the potion from the pot and wala! it is now: `, 1)
                 this.game.color(black)

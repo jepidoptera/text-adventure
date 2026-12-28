@@ -1,3 +1,4 @@
+import { debug } from '../../game/debug.js';
 import { GameState } from "../../game/game.js"
 import { Landmark, Location, findPath } from "../../game/location.js"
 import { Buff, Character } from "../../game/character.js"
@@ -113,7 +114,7 @@ class A2D extends GameState {
             default_option: 1
         })
         this.clear();
-        console.log('chose', opt);
+        debug?.('chose', opt);
         if (opt === 0) {
             await this.loadScenario(scenario);
             this.player = await this.newPlayer();
@@ -136,7 +137,7 @@ class A2D extends GameState {
                 if (character.respawnCountdown > 0) {
                     character.respawnCountdown -= 5;
                     if (character.respawnCountdown <= 0) {
-                        console.log('respawning', character.name)
+                        debug?.('respawning', character.name)
                         character.respawnCountdown = -1;
                     }
                 }
@@ -146,7 +147,7 @@ class A2D extends GameState {
     }
 
     async main() {
-        console.log('starting main loop');
+        debug?.('starting main loop');
         while (!this.player.dead) {
             const activePlayer = this.player;
             let characters = this.characters;
@@ -161,14 +162,14 @@ class A2D extends GameState {
                     if (character !== this.player || !this.player.resting) {
                         character.time += character.speed;
                     }
-                    if (character.isPlayer) {
-                        console.log(`player time: ${character.time}`);
-                        console.log(`player next action: ${character.actionQueue[0]?.command}`);
-                        console.log(`player reaction queue: ${character.reactionQueue.map(r => `${r.command} in ${r.time}`).join(', ')}`);
+                    if (debug && character.isPlayer) {
+                        debug?.(`player time: ${character.time}`);
+                        debug?.(`player next action: ${character.actionQueue[0]?.command}`);
+                        debug?.(`player reaction queue: ${character.reactionQueue.map(r => `${r.command} in ${r.time}`).join(', ')}`);
                         (character as Player).pets.forEach(pet => {
                             if (pet.actionQueue.length > 0) {
-                                console.log(`pet ${pet.name} time: ${pet.time}`);
-                                console.log(`pet ${pet.name} next action: ${pet.actionQueue[0]?.command}`);
+                                debug?.(`pet ${pet.name} time: ${pet.time}`);
+                                debug?.(`pet ${pet.name} next action: ${pet.actionQueue[0]?.command}`);
                             }
                         })
                     }
@@ -186,6 +187,8 @@ class A2D extends GameState {
                     }
                     if (character.time >= 0) {
                         await character.turn();
+                        // Send the player's response before advancing the rest of the world.
+                        if (character === activePlayer) this.flushOutput();
                         if (activePlayer.quitRequested) {
                             clearInterval(this.respawnInterval);
                             return this.start();
@@ -208,7 +211,7 @@ class A2D extends GameState {
                     await character.respawn();
                 }
             }
-            console.log('------------------------Character loop complete------------------------')
+            debug?.('------------------------Character loop complete------------------------')
             // await this.pause(0.01);
         }
         clearInterval(this.respawnInterval);
@@ -284,7 +287,7 @@ class A2D extends GameState {
         }
         await this.loadScenario(gamestate)
         await clearEmissaryRoute(this)
-        console.log('loaded scenario')
+        debug?.('loaded scenario')
         this.player = new Player('', '', this);
         await this.player.load(this.playerData);
         // Earlier victories awarded the ring without recording the victory flag.
@@ -319,8 +322,8 @@ class A2D extends GameState {
         const startPoint = getFurthestPoint(origin)[0]
         const longestPath = getFurthestPoint(startPoint)
         const endPoint = longestPath[0]
-        console.log(`longest path is from ${startPoint.key} to ${endPoint.key} with length ${longestPath[1]}`)
-        console.log(`path is ${findPath(startPoint, endPoint)}`)
+        debug?.(`longest path is from ${startPoint.key} to ${endPoint.key} with length ${longestPath[1]}`)
+        debug?.(`path is ${findPath(startPoint, endPoint)}`)
         endPoint.name = 'the end'
 
         // the player has to find their way to Ieadon
@@ -380,7 +383,7 @@ class A2D extends GameState {
             }
             stringRep += ' `\n' + nextRow + ' `\n'
         }
-        console.log(stringRep)
+        debug?.(stringRep)
     }
 }
 

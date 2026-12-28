@@ -25,6 +25,20 @@ async function setup() {
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
 
+test('a timed command sends its response once before the next NPC acts', async () => {
+    const { game, player, npc, input } = await setup();
+    player.addAction('wave', 10, async () => game.print('You wave.'));
+    input.mockResolvedValueOnce('wave');
+    const turn = jest.spyOn(npc, 'turn').mockResolvedValue();
+    const send = jest.spyOn(game, 'send');
+    await expect(game.main()).rejects.toBe(stop);
+    expect(turn).toHaveBeenCalled();
+    expect(send.mock.invocationCallOrder[0]).toBeLessThan(turn.mock.invocationCallOrder[0]);
+    game.flushOutput();
+    const output = send.mock.calls.flatMap(([batch]) => batch);
+    expect(output.filter((line: any) => line.text === 'You wave.')).toHaveLength(1);
+});
+
 test('only an explicit quit returns to the title without death or recovery', async () => {
     const { game, player, input } = await setup();
     player.hp = 7;

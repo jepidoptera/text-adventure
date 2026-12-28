@@ -1,3 +1,4 @@
+import "dotenv/config.js";
 import { attachSessions } from './sessions.js';
 import { A3 } from "./scenarios/A3/game.js";
 import { saveA3, loadA3 } from "./scenarios/A3/storage.js";
@@ -10,7 +11,6 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { MongoClient, Db, Collection } from 'mongodb';
-import "dotenv/config.js";
 
 const mongo_url = process.env.MONGO_DB_URL;
 
@@ -97,7 +97,6 @@ const host = process.env.A3_LOCAL ? '127.0.0.1' : undefined;
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.get('/', (req, res) => {
-    console.log('sending index.html');
     res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
