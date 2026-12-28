@@ -1,7 +1,7 @@
 import { A2D } from '../scenarios/A2D/game.js';
 import { Player } from '../scenarios/A2D/player.js';
 
-afterEach(() => { jest.useRealTimers(); });
+afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
 
 async function reportToBlobin() {
     jest.useFakeTimers();
@@ -79,41 +79,111 @@ async function setup(pass = false) {
     await player.relocate(game.find_location('1'));
     const angels = [1, 2].map(() => game.addCharacter({ key: 'dark_angel', location: '2' })!);
     await player.go('east');
-    return { player, angels };
+    return { game, player, angels };
 }
 
-test('both angels must fall before an unlicensed player can enter town', async () => {
-    const { player, angels } = await setup();
-    for (const angel of angels) {
-        for (const direction of ['north', 'east', 'south']) {
-            await player.go(direction);
-            expect(player.location?.name).toBe('Grobin Square');
-        }
-        await angel.die();
-    }
-    await player.go('east');
-    expect(player.location?.name).toBe('Main Street');
+test('pursuers can deal normal attack damage between consecutive movement prompts', async () => {
+    const { game, player, angels } = await setup();
+    const gates = game.find_location('1')!;
+    const street = game.find_location('3')!;
+    gates.adjacent.set('north', street);
+    street.adjacent.set('south', gates);
+    player.base_stats.max_hp = player.hp = 1000;
+    player.time = 0;
+    // Reproducible eight-tick steps and ordinary combat rolls.
+    jest.spyOn(Math, 'random').mockReturnValue(0.6);
+    const stop = new Error('next movement prompt');
+    const visits: string[] = [];
+    player.input = async () => {
+        visits.push(player.location!.name);
+        if (visits.length === 1) return 'west';
+        if (visits.length === 2) return 'north';
+        throw stop;
+    };
+    const damage = jest.spyOn(player, 'hurt');
+    await expect(game.main()).rejects.toBe(stop);
+    expect(visits).toEqual(['Grobin Square', 'Grobin Gates', 'Grogren Street']);
+    expect(damage.mock.calls.some(([amount, attacker]) =>
+        angels.includes(attacker) && (amount.sharp || amount.magic || 0) > 0)).toBe(true);
+    expect(player.hp).toBeLessThan(1000);
 });
 
-test('route steps cannot bypass the angels and retreat remains possible', async () => {
-    const { player } = await setup();
-    player.flags.path = ['north'];
-    await player.go('');
-    expect(player.flags.path).toEqual([]);
-    expect(player.location?.name).toBe('Grobin Square');
+test.each([false, true])('turning back in a dead end after a center action: %s', async acted => {
+    const { player, angels } = await setup();
     await player.go('west');
+    for (const angel of angels) await angel.turn();
+    expect(player.roomPosition).toBe('east');
+    expect(angels.map(a => a.roomPosition)).toEqual(['east', 'east']);
+    if (acted) await player.execute({ command: 'look', time: 0 });
+    const attack = jest.spyOn(angels[0], 'attack');
+    jest.spyOn(player, 'evasion', 'get').mockReturnValue(0);
+    await player.go('east');
+    expect(attack).toHaveBeenCalledTimes(1);
     expect(player.location?.name).toBe('Grobin Gates');
 });
 
-test('a valid pass allows peaceful travel, revocation restores the guard', async () => {
+test('dodging the angels opens the street and both angels pursue', async () => {
+    const { player, angels } = await setup();
+    for (const direction of ['north', 'east', 'south']) expect(await player.can_go(direction)).toBe(true);
+    jest.spyOn(player, 'evasion', 'get').mockReturnValue(Infinity);
+    await player.execute({ command: 'east', time: 10 });
+    expect(player.pendingDodge?.direction).toBe('east');
+    for (const angel of angels) expect(angel.actionQueue).toHaveLength(0);
+    player.time = 0;
+    await player.finishDodge();
+    expect(player.location?.name).toBe('Main Street');
+    for (const angel of angels) {
+        expect(angel.actionQueue[0]?.command).toBe('go east');
+        await angel.turn();
+        expect(angel.location === player.location).toBe(true);
+        expect(angel.attackTarget === player).toBe(true);
+    }
+});
+
+test('a landed interception stops movement without starting a chase', async () => {
+    const { player, angels } = await setup();
+    jest.spyOn(player, 'evasion', 'get').mockReturnValue(0);
+    await player.go('north');
+    expect(player.location?.name).toBe('Grobin Square');
+    expect(player.pendingDodge).toBeUndefined();
+    for (const angel of angels) expect(angel.actionQueue).toHaveLength(0);
+});
+
+test('angels reroll each step and keep the attack countdown against the same fleeing target', async () => {
+    const { player, angels: [angel] } = await setup();
+    angel.hasTimer('attack')!.time = 3;
+    const random = jest.spyOn(Math, 'random');
+    await player.go('west');
+    expect(player.location?.name).toBe('Grobin Gates');
+    player.time = -4;
+    random.mockReturnValueOnce(0);
+    angel.time = 0;
+    await angel.turn();
+    expect(angel.time).toBe(-5);
+    expect(player.time).toBe(-4);
+    expect(angel.hasTimer('attack')?.time).toBe(3);
+    jest.spyOn(player, 'evasion', 'get').mockReturnValue(Infinity);
+    await player.go('east');
+    expect(player.pendingDodge?.direction).toBe('east');
+    player.time = 0;
+    await player.finishDodge();
+    random.mockReturnValueOnce(0.999);
+    angel.time = 0;
+    await angel.turn();
+    expect(angel.time).toBe(-10);
+    expect(angel.hasTimer('attack')?.time).toBe(3);
+});
+
+test('a valid pass allows peaceful travel without pursuit until revoked', async () => {
     const { player, angels } = await setup(true);
     for (const angel of angels) expect(angel.attackTarget).toBeNull();
     for (const direction of ['north', 'east', 'south']) expect(await player.can_go(direction)).toBe(true);
+    await player.go('south');
+    expect(player.location?.name).toBe('Blobin Street');
+    for (const angel of angels) expect(angel.actionQueue).toHaveLength(0);
     player.flags.orc_pass = false;
-    player.flags.path = ['south'];
-    await player.go('');
-    expect(player.location?.name).toBe('Grobin Square');
-    expect(player.flags.path).toEqual([]);
+    await player.go('north');
+    for (const angel of angels) expect(angel.attackTarget === player).toBe(true);
 });
 
 test('accepting the escort grants passage even after an earlier fight with both guards', async () => {

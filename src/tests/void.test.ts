@@ -50,7 +50,13 @@ test.each(['jump void', 'cheat void'])('%s keeps the original Ieadon and starts 
     expect(boss.fighting).toBe(false);
     const path = player.findPath(end);
     expect(path.length).toBeGreaterThan(0);
-    for (const direction of path) await player.execute({ command: direction, time: 10 });
+    // Test the destination encounter independently of interception rolls en route.
+    jest.spyOn(player, 'evasion', 'get').mockReturnValue(Infinity);
+    for (const direction of path) {
+        await player.execute({ command: direction, time: 10 });
+        player.time = 0;
+        await player.finishDodge();
+    }
     expect(player.location?.key).toBe(end.key);
     expect(boss.attackTarget === player).toBe(true);
     expect(boss.hasTimer('attack')).toBeTruthy();

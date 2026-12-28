@@ -35,6 +35,42 @@ test('explicit zero never adds, removes, transfers, or acquires an item', async 
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
 
+test('a single weapon swaps hands in both directions with ordinary wield messages', async () => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const player = game.player = new Player('Tester', 'spellcaster', game);
+    player.base_stats.strength = 14;
+    for (const name of ['mace', 'spear'] as const) game.addItem({ name, container: player.inventory });
+    await player.equip('mace', 'right hand');
+    await player.equip('spear', 'left hand');
+    const log = player.print = jest.fn();
+    await player.equip('mace', 'left hand');
+    expect(player.equipment['left hand']?.name).toBe('mace');
+    expect(player.equipment['right hand']?.name).toBe('spear');
+    await player.equip('mace', 'right hand');
+    expect(player.equipment['right hand']?.name).toBe('mace');
+    expect(player.equipment['left hand']?.name).toBe('spear');
+    expect(player.inventory.count('mace') + player.inventory.count('spear')).toBe(0);
+    expect(log.mock.calls).toEqual([
+        ['mace was successfully left-wielded.'], ['spear was successfully wielded.'],
+        ['mace was successfully wielded.'], ['spear was successfully left-wielded.'],
+    ]);
+});
+
+test('a bare hand gets its own fist and a spare weapon takes priority over swapping', async () => {
+    const game = new A2D({ send() {} } as any, async () => {}, async () => null);
+    const player = game.player = new Player('Tester', 'spellcaster', game);
+    player.base_stats.strength = 14;
+    game.addItem({ name: 'mace', container: player.inventory });
+    await player.equip('mace', 'right hand');
+    await player.equip('mace', 'left hand');
+    expect(player.equipment['right hand']).toBe(player.right_fist);
+    game.addItem({ name: 'mace', container: player.inventory });
+    await player.equip('mace', 'right hand');
+    expect(player.equipment['left hand']?.name).toBe('mace');
+    expect(player.equipment['right hand']?.name).toBe('mace');
+    expect(player.inventory.count('mace')).toBe(0);
+});
+
 test.each(['swap', 'unequip', 'remove'])('Nature ring %s respects hunger and lower caps', async action => {
     const game = new A2D({ send() {} } as any, async () => {}, async () => null);
     const player = game.player = new Player('Tester', 'spellcaster', game);

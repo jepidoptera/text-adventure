@@ -146,6 +146,15 @@ test.each(['y', 'n'])('Biadon gives Void directions after the Ierdale mission (a
     expect(print).toHaveBeenCalledWith(expect.stringContaining('carrying a hang glider'));
     expect(print).toHaveBeenCalledWith(expect.stringContaining('"jump void"'));
     expect(print).toHaveBeenLastCalledWith('Good luck!');
+    for (const line of [
+        "Sorry, I don't know where to find a hang glider. Maybe someone else can help you. Ask around.",
+        "My brother was always no good. I hope you find him and give him what's coming to him.",
+    ]) {
+        print.mockClear();
+        await biadon.talk(player);
+        expect(print.mock.calls).toEqual([[line]]);
+    }
+    expect(getKey).toHaveBeenCalledTimes(1);
 });
 
 test('a dead ally is never dispatched', async () => {
@@ -359,11 +368,17 @@ test('the fifteenth siege loss sounds one retreat and surviving troops reach Gro
     const survivors = army.slice(15);
     const destinations = survivors.map(c => c.flags.destination);
     for (const c of survivors) {
+        // Isolate return routing from lethal interceptions during the retreat.
+        jest.spyOn(c, 'evasion', 'get').mockReturnValue(Infinity);
         expect(c.fighting).toBe(false);
         expect(c.flags.destination).toBeTruthy();
     }
     for (let i = 0; i < 100; i++) {
-        for (const c of survivors) if (c.flags.retreating) await c.turn();
+        for (const c of survivors) if (c.flags.retreating) {
+            c.time = 0;
+            await c.finishDodge();
+            await c.turn();
+        }
     }
     expect(survivors.map(c => c.location?.key)).toEqual(destinations);
     for (const c of survivors) {

@@ -238,10 +238,8 @@ class A2dCharacter extends Character {
         }
     }
 
-    get evasion() {
-        let toHit = this.agility * Math.random();
-        if (this.drunk) toHit = toHit * (1 - this.drunk / (this.max_sp / 2 + 50))
-        return toHit
+    override get evasionLimit() {
+        return this.agility * (1 - this.drunk / (this.max_sp / 2 + 50));
     }
 
     async giveItem(item: Item | keyof this["game"]["itemTemplates"], quantity?: number): Promise<void> {
@@ -299,10 +297,11 @@ class A2dCharacter extends Character {
     async attack(
         target: Character | null = null,
         weapon: Item | string | null = null,
-        damage_potential: Partial<{ [key in DamageTypes]: number }> = this.base_damage
+        damage_potential: Partial<{ [key in DamageTypes]: number }> = this.base_damage,
+        onHit?: () => void
     ) {
         this.color(black)
-        await super.attack(target, weapon, damage_potential);
+        await super.attack(target, weapon, damage_potential, onHit);
     }
 
     describeAttack(
@@ -505,6 +504,41 @@ function protectedNodRooms(game: A2D) {
         }
     }
     return rooms;
+}
+
+class DarkAngel extends A2dCharacter {
+    private pursuit?: { target: Character, destination: Location, remaining: number };
+
+    protected override movementCost() {
+        return 5 + Math.floor(Math.random() * 6);
+    }
+
+    override async depart(character: Character, direction: string) {
+        // Leaving combat clears the attack timer, even during a chase.
+        const destination = this.location?.adjacent.get(direction);
+        const timer = this.hasTimer('attack');
+        if (this.chase && this.attackTarget === character && destination && timer) {
+            this.pursuit = { target: character, destination, remaining: timer.time };
+        }
+        await super.depart(character, direction);
+    }
+
+    protected override async completeStep(direction: string) {
+        const pursuit = this.pursuit;
+        this.pursuit = undefined;
+        if (pursuit && pursuit.destination === this.location?.adjacent.get(direction)) {
+            this.pursuing = pursuit.target;
+        }
+        try {
+            await super.completeStep(direction);
+        } finally {
+            this.pursuing = undefined;
+        }
+        const timer = this.hasTimer('attack');
+        if (pursuit && timer && this.location === pursuit.destination && this.attackTarget === pursuit.target) {
+            timer.time = Math.min(timer.time, pursuit.remaining);
+        }
+    }
 }
 
 class FarmAnimal extends A2dCharacter {
@@ -2142,9 +2176,10 @@ const characters = {
 
     dark_angel(game: GameState) {
         const hasPass = (character: Character) => character.flags.orc_pass && !character.flags.enemy_of_orcs;
-        return new A2dCharacter({
+        return new DarkAngel({
             game: game,
             key: 'dark angel',
+            chase: true,
             items: [{ name: 'gold', quantity: 50 }, 'dark_sword', 'banana'],
             max_hp: 300,
             damage: { sharp: 40, magic: 40 },
@@ -2176,10 +2211,6 @@ const characters = {
                 }
                 await this.fight(character)
             }
-        }).allowDeparture(async function (character, direction) {
-            // Each surviving angel guards the streets into town. Allow retreat to the gate.
-            return !character.isPlayer || this.dead || this.location?.name !== 'Grobin Square'
-                || direction === 'west' || hasPass(character);
         }).onAttack(async function (attacker) {
             // pass revoked
             attacker.flags.orc_pass = false;
@@ -5439,6 +5470,15 @@ const characters = {
             respawns: false,
         }).dialog(async function (player: Character) {
             if (this.game.flags.ierdale_mission === 'finished') {
+                if (this.flags.gaveVoidDirections) {
+                    if (!this.flags.discussedGlider) {
+                        this.print("Sorry, I don't know where to find a hang glider. Maybe someone else can help you. Ask around.");
+                        this.flags.discussedGlider = true;
+                    } else {
+                        this.print("My brother was always no good. I hope you find him and give him what's coming to him.");
+                    }
+                    return;
+                }
                 if (!this.flags.deferredVoidDirections) {
                     this.print("My brother does not want to be found.");
                     this.print("He's gone as far as to leave this world completely.");
@@ -5458,6 +5498,7 @@ const characters = {
                 this.print("Climb to the top of the highest tree in the world, carrying a hang glider.");
                 this.print('From the top of this tree, type "jump void" to dive into the infernal void.');
                 this.print("Good luck!");
+                this.flags.gaveVoidDirections = true;
                 return;
             }
             this.print("Hehehehehe.");

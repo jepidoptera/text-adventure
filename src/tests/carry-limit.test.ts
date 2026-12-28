@@ -83,6 +83,23 @@ test('the fairy sprite grants one magic acorn after Ziatos even with a full pack
     expect(player.itemCount('magic acorn')).toBe(1);
 });
 
+test.each([
+    [true, 28, 1, true],
+    [false, 28, 1, false],
+    [true, 28.001, 1, false],
+    [true, 14, 2, true],
+    [true, 14, 3, false],
+] as const)('food hint with assistant=%s, weight=%s, quantity=%s', async (enabled, size, quantity, hint) => {
+    const { player, room, log, item } = await setup();
+    player.flags.assistant = enabled;
+    player.hunger = 28;
+    room.add(item('rock', size, quantity));
+    await player.get('rock');
+    expect(log).toHaveBeenCalledWith("You can't carry any more.");
+    expect(log.mock.calls.filter(([line]) => line === "Assistant -- eat some food to restore your strength."))
+        .toHaveLength(hint ? 1 : 0);
+});
+
 test('takes only what fits and refuses another from the same stack', async () => {
     const { player, room, log, item } = await setup();
     player.inventory.add(item('load', 26.8));

@@ -157,14 +157,20 @@ class A2D extends GameState {
             if (!characters.includes(this.player)) {
                 throw new Error('player is not in characters list');
             }
+            // Finish crossings due this tick before anyone can respond to them,
+            // regardless of where the player appears in the turn order.
+            for (const character of characters) {
+                if (!character.dead && (character !== this.player || !this.player.resting)) {
+                    character.time += character.speed;
+                }
+            }
+            for (const character of characters) {
+                if (character.pendingDodge) await character.finishDodge();
+            }
             for (let character of characters) {
                 if (this.player.dead) {
                     break;
                 } else if (!character.dead) {
-                    // Rest uses normal world rounds without banking extra actions.
-                    if (character !== this.player || !this.player.resting) {
-                        character.time += character.speed;
-                    }
                     if (debug && character.isPlayer) {
                         debug?.(`player time: ${character.time}`);
                         debug?.(`player next action: ${character.actionQueue[0]?.command}`);

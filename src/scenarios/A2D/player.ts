@@ -48,6 +48,7 @@ class Player extends A2dCharacter {
     max_pets: number = 4;
     flags: {
         assistant: boolean,
+        roomPosition?: string,
         foundScarecrowLand?: boolean,
         enemy_of_ierdale: boolean,
         enemy_of_orcs: boolean,
@@ -229,6 +230,8 @@ class Player extends A2dCharacter {
         this.addAction('equipment', 0, this.checkEquipment);
         this.addAction('heal', 10, this.heal);
         this.addAction('rest', 0, this.rest);
+        // blockMove charges only an actual interception, after the roll.
+        this.addAction('block', 5, this.block);
         this.addAction(['talk', 'talk to'], 10, this.talkTo);
         this.addAction(['attack', 'fight'], 10, async (name: string) => {
             await this.right_attack(name || this.attackTarget || null);
@@ -298,9 +301,11 @@ class Player extends A2dCharacter {
             debug?.(`player attacked by ${attacker.name}`)
             // A remembered enemy may be starting a new encounter after a retreat.
             if (!this.hasAttackTarget || !this.hasEnemy(attacker)) {
-                this.print(`<red>${attacker.name}<black> takes the initiative to attack you!`);
+                const caughtUp = attacker.pursuing === this;
+                if (!caughtUp) this.print(`<red>${attacker.name}<black> takes the initiative to attack you!`);
                 if (!this.hasAttackTarget) {
-                    this.time = interrupted ? 0 : -15;
+                    if (interrupted) this.time = 0;
+                    else if (!caughtUp) this.time = -15;
                     await this.fight(attacker);
                     this.pets.forEach(pet => {
                         pet.action({ command: `attack ${attacker.unique_id}`, time: 10 });
@@ -447,6 +452,12 @@ class Player extends A2dCharacter {
     async getinput() {
         let command = '';
         this.color(black, darkwhite)
+        for (const mover of this.location?.characters ?? []) {
+            if (mover !== this && !mover.dead && mover.pendingDodge &&
+                (this.wouldAttackOnEntry(mover) || mover.wouldAttackOnEntry(this))) {
+                this.print(`${caps(mover.name)} attempts to flee ${mover.pendingDodge.direction}`);
+            }
+        }
         debug?.('getting player input')
         // this.fighting = this.location?.characters.some(character => character.hasEnemy(this) || this.hasEnemy(character)) || false;
         // console.log('player input')
@@ -498,7 +509,7 @@ class Player extends A2dCharacter {
         // this.time = 0;
     }
 
-    async execute({ command, time }: { command: string, time: number }) {
+    protected override async executeAction({ command, time }: { command: string, time: number }) {
         // see if the location can process this action
         // if (!command) {
         //     const next_action = this.actionQueue.shift();
@@ -506,7 +517,7 @@ class Player extends A2dCharacter {
         //     time = next_action?.time ?? 1;
         // }
         debug?.(`player executes action ${command}`)
-        this.time -= time;
+        if (command !== 'block' && !command.startsWith('block ')) this.time -= time;
         // A manual swing replaces the next automatic one. Timer reactions cost zero.
         if (time > 0 && /^(attack|fight)( |$)/.test(command)) {
             this.pauseTimer('attack', time);
@@ -654,6 +665,40 @@ class Player extends A2dCharacter {
         debug?.(`player using: ${weapon}`)
     }
 
+    private async block(name: string) {
+        const candidates = this.location?.characters.filter(c => this.canBlock(c)) ?? [];
+        if (!candidates.length) {
+            this.print('No one is trying to get past you.');
+            return;
+        }
+        let target: Character | undefined;
+        if (name) {
+            target = candidates.find(c => c.unique_id.toLowerCase() === name) ??
+                candidates.find(c => c.name.toLowerCase() === name || c.key.toLowerCase() === name || c.aliases.includes(name));
+        } else {
+            this.useWeapon('right hand');
+            const accuracy = this.coordination;
+            // P(accuracy * U >= evasion * V) for independent uniform rolls.
+            const chance = (c: Character) => {
+                const evasion = c.evasionLimit;
+                const hit = evasion <= 0 ? 1 : accuracy <= evasion
+                    ? accuracy / (2 * evasion) : 1 - evasion / (2 * accuracy);
+                return c.invisible > 0 ? hit / 4 : hit;
+            };
+            target = candidates.reduce((best, c) => chance(c) > chance(best) ? c : best);
+        }
+        if (!target) {
+            this.print("You can't block that character.");
+            return;
+        }
+        await this.blockMove(target);
+    }
+
+    protected override async strikeBlock(target: Character, onHit: () => void) {
+        this.useWeapon('right hand');
+        await this.attack(target, this.equipment['right hand'], this.weaponDamage('right hand'), onHit);
+    }
+
     async right_attack(target: string | Character | null) {
         target = target instanceof Character ? target : this.location?.character(target || '') || this.attackTarget || this.findEnemy();
         if (target != this.attackTarget) {
@@ -740,12 +785,14 @@ class Player extends A2dCharacter {
         }
     }
 
-    async relocate(newLocation: Location | null, direction?: string) {
+    async relocate(newLocation: Location | null, direction?: string, entrance?: string) {
         const moved = !!this.location && this.location !== newLocation;
         this.justMoved = true;
         await this.location?.exit(this, direction);
         if (this.location) this.exit(this.location);
         this.location = newLocation;
+        this.pendingDodge = undefined;
+        this.setRoomPosition(entrance);
         if (newLocation?.name === 'Scarecrow Land') this.flags.foundScarecrowLand = true;
         await newLocation?.enter(this);
         if (newLocation) this.enter(newLocation);
@@ -757,7 +804,7 @@ class Player extends A2dCharacter {
             }
         }
         for (let pet of this.pets) {
-            pet.relocate(newLocation);
+            await pet.relocate(newLocation, undefined, entrance);
         }
         this.justMoved = false;
     }
@@ -878,12 +925,19 @@ class Player extends A2dCharacter {
             this.print("You are too weak!");
         } else {
             if (following && this.flags.path !== path) return;
-            const prevLocation = this.location?.key;
-            await super.go(direction)
-            if (this.location?.key != prevLocation) {
-                if (following && this.flags.path === path) path.shift();
-                this.recoverStats({ sp: -0.5 });
-            }
+            const from = this.location;
+            await super.go(direction);
+            if (following && !this.pendingDodge && this.location === from) this.flags.path = [];
+        }
+    }
+
+    protected override async completeStep(direction: string) {
+        const from = this.location;
+        const path = this.flags.path;
+        await super.completeStep(direction);
+        if (this.location !== from) {
+            if (this.flags.path === path && path?.[0] === direction) path.shift();
+            this.recoverStats({ sp: -0.5 });
         }
     }
 
@@ -1185,12 +1239,33 @@ class Player extends A2dCharacter {
         }
     }
 
+    private printWielded(item: Item, hand: 'left hand' | 'right hand') {
+        this.print(`${item.name} was successfully ${hand === 'left hand' ? 'left-' : ''}wielded.`)
+    }
+
     async equip(item: string | Item | undefined, slot: keyof Player['equipment']) {
         this.color(black)
         if (item == 'fist') {
             item = slot == 'right hand' ? this.right_fist : this.left_fist;
         } else if (typeof item === 'string') {
-            item = this.item(item);
+            const carried = this.item(item);
+            if (!carried && (slot === 'left hand' || slot === 'right hand')) {
+                const other = slot === 'left hand' ? 'right hand' : 'left hand';
+                const weapon = this.equipment[other];
+                const previous = this.equipment[slot];
+                if (weapon?.name === item && previous?.name !== item) {
+                    // Both weapons stay equipped. Keep each hand's own fist when empty.
+                    const replacement = previous && previous.name !== 'fist'
+                        ? previous : other === 'left hand' ? this.left_fist : this.right_fist;
+                    this.equipment[slot] = weapon;
+                    this.equipment[other] = replacement;
+                    this.printWielded(weapon, slot);
+                    this.printWielded(replacement, other);
+                    this.recoverStats({});
+                    return;
+                }
+            }
+            item = carried;
         }
         if (!item) {
             this.print("You don't have that.")
@@ -1223,7 +1298,7 @@ class Player extends A2dCharacter {
                         }
                         return;
                     } else {
-                        this.print(`${item.name} was successfully ${slot === 'left hand' ? 'left-' : ''}wielded.`)
+                        this.printWielded(item, slot)
                     }
                 }
             } else {
@@ -1417,6 +1492,17 @@ class Player extends A2dCharacter {
         this.print(`Dropped ${display}`)
     }
 
+    private reportCarryLimit(remainingWeight: number) {
+        this.print("You can't carry any more.");
+        // Use the same thousandths as get(), with equipment but without hunger.
+        const availableWhenFed = Math.round((super.max_sp / 2 - this.inventoryWeight) * 1000);
+        if (this.flags.assistant && this.hungerPenalty > 0 && remainingWeight <= availableWhenFed) {
+            this.color(magenta);
+            this.print("Assistant -- eat some food to restore your strength.");
+            this.color(black);
+        }
+    }
+
     async get(itemName: string) {
         const counted = itemName.trim().match(/^(\d+)\s+(.+)$/);
         const requested = counted ? Number(counted[1]) : undefined;
@@ -1432,14 +1518,14 @@ class Player extends A2dCharacter {
             const wanted = Math.min(requested ?? item.quantity, item.quantity);
             const count = unit > 0 ? Math.min(wanted, Math.floor(available / unit)) : wanted;
             if (count <= 0) {
-                this.print("You can't carry any more.");
+                this.reportCarryLimit(wanted * unit);
                 return;
             }
             const displayName = count === item.quantity ? item.display : Object.assign(item.copy(), { quantity: count }).display;
             await this.getItem(item.name, undefined, count);
             if (this.inventory.has(item.name)) this.print(`Got ${displayName}.`);
             this.color(black);
-            if (count < wanted) this.print("You can't carry any more.");
+            if (count < wanted) this.reportCarryLimit((wanted - count) * unit);
             if (item.equipment_slot && this.flags.assistant) {
                 this.color(magenta)
                 this.print(`Assistant -- Type \"wear ${item.name}\" to equip it.`)
@@ -1517,13 +1603,13 @@ class Player extends A2dCharacter {
         print("Combat and recovery")
         print("  attack [name] or fight [name]   Omit the name for your current enemy.")
         print("  left attack or \\   Strike with your left hand.    flee   Run away.")
+        print("  block [name]   Stop an escaping enemy. Omit the name for the best odds.")
         print("  ready [bow]   Equip a bow.    shoot [name]   Fire an arrow.")
         print("  cast [spell]   To aim at an enemy, try cast bolt at clubman.")
         print("  heal   Spend SP for HP.    rest   Recover in 10 turns unless attacked.")
         print("Shops and trainers")
         print("  buy [item]  |  pawn [item]  |  sell [pet name]  |  list  |  train [skill]")
-        print("Game")
-        print("  help  |  assistant on  |  assistant off  |  save  |  load  |  quit")
+        print("Game    help  |  assistant on  |  assistant off  |  save  |  load  |  quit")
     }
 
     statName(key: StatKey): string {
@@ -2094,7 +2180,7 @@ class Player extends A2dCharacter {
                 this.addBuff(getBuff(buff.name)?.(buff))
             })
         }
-        await this.relocate(character.location)
+        await this.relocate(character.location, undefined, character.flags?.roomPosition)
         if (character.pets) {
             for (let pet of character.pets) {
                 await this.addPet(this.game.addCharacter({ location: this.location, name: pet.key, ...pet }))
