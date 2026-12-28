@@ -302,7 +302,9 @@ class Player extends A2dCharacter {
             // A remembered enemy may be starting a new encounter after a retreat.
             if (!this.hasAttackTarget || !this.hasEnemy(attacker)) {
                 const caughtUp = attacker.pursuing === this;
-                if (!caughtUp) this.print(`<red>${attacker.name}<black> takes the initiative to attack you!`);
+                if (!caughtUp && this.attackTarget !== attacker) {
+                    this.print(`<red>${attacker.name}<black> takes the initiative to attack you!`);
+                }
                 if (!this.hasAttackTarget) {
                     if (interrupted) this.time = 0;
                     else if (!caughtUp) this.time = -15;

@@ -26,6 +26,22 @@ async function setup() {
     return { player, hall, npc, log, east: game.find_location('3')! };
 }
 
+test('a counterattack does not announce enemy initiative', async () => {
+    const { player, npc, log } = await setup();
+    const runner = await npc('runner');
+    await player.execute({ command: 'attack runner', time: 10 });
+    await runner.repel(player);
+    expect(runner.attackTarget).toBe(player);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('takes the initiative to attack you!'));
+});
+
+test('an enemy starting combat announces initiative once', async () => {
+    const { player, npc, log } = await setup();
+    const runner = await npc('runner');
+    await runner.fight(player);
+    expect(log.mock.calls.filter(([line]) => line?.includes('takes the initiative to attack you!'))).toHaveLength(1);
+});
+
 test('entry, action, and return direction are independent', async () => {
     const { player, npc } = await setup();
     expect(player.roomPosition).toBe('north');
