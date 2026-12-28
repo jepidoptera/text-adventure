@@ -3,6 +3,7 @@ import { attachSessions } from './sessions.js';
 import { A3 } from "./scenarios/A3/game.js";
 import { saveA3, loadA3 } from "./scenarios/A3/storage.js";
 import { A2D } from "./scenarios/A2D/game.js";
+import { localA2Saves } from "./scenarios/A2D/storage.js";
 import { WebSocketServer } from 'ws';
 import http from 'http';
 import { execFile } from 'node:child_process';
@@ -10,89 +11,24 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { MongoClient, Db, Collection } from 'mongodb';
+import { autoA2Saves } from './scenarios/A2D/autoSaves.js';
 
 const mongo_url = process.env.MONGO_DB_URL;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-interface SaveDocument {
-    saveName: string;
-    gameState: any;
-}
-
-class GameSaver {
-    private client!: MongoClient;
-    private db!: Db;
-    private savesCollection!: Collection<SaveDocument>;
-
-    constructor(private mongoUrl: string, private dbName: string) {
-        if (mongoUrl === '') {
-            throw new Error('MongoDB URL not provided');
-        }
-        this.connect();
-    }
-
-    async connect(): Promise<void> {
-        return new Promise((resolve, reject) => {
-            MongoClient.connect(this.mongoUrl).then(client => {
-                this.client = client;
-                this.db = this.client.db(this.dbName);
-                this.savesCollection = this.db.collection<SaveDocument>('A2D');
-                console.log('mongo connected');
-                resolve();
-            });
-        });
-    }
-
-    async saveGame(saveName: string, gameState: object): Promise<void> {
-        if (!this.client) {
-            await this.connect();
-        }
-
-        const saveDocument: SaveDocument = {
-            saveName: saveName,
-            gameState: gameState
-        };
-
-        await this.savesCollection.updateOne(
-            { saveName: saveName },
-            { $set: saveDocument },
-            { upsert: true }
-        );
-
-        console.log(`Game saved as '${saveName}'`);
-    }
-
-    async loadGame(saveName: string): Promise<object | null> {
-        const saveDocument = await this.savesCollection.findOne({ saveName: saveName });
-
-        if (!saveDocument) {
-            console.log(`No save found with name '${saveName}'`);
-            return null;
-        }
-
-        console.log(`Game loaded from save '${saveName}'`);
-        return saveDocument.gameState;
-    }
-
-    async close(): Promise<void> {
-        await this.client.close();
-    }
-}
-
-// Only A2 uses MongoDB. Starting A3 also works offline.
-let gameSaver: GameSaver | undefined;
+// A3 never needs MongoDB. A2 shares one storage choice across sessions.
+const local = process.env.A2_LOCAL === '1';
+const saves = local ? localA2Saves() : autoA2Saves(mongo_url);
 function createA2(ws: import("ws").WebSocket) {
-    gameSaver ??= new GameSaver(mongo_url ?? '', 'save-games');
-    return new A2D(ws, gameSaver.saveGame.bind(gameSaver), gameSaver.loadGame.bind(gameSaver));
+    return new A2D(ws, saves.save, saves.load);
 }
 
 const app = express();
 const server = http.createServer(app);
 const preferredPort = Number(process.env.PORT || 3000);
-const host = process.env.A3_LOCAL ? '127.0.0.1' : undefined;
+const host = (local || process.env.A3_LOCAL) ? '127.0.0.1' : undefined;
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
