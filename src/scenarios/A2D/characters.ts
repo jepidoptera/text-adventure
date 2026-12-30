@@ -506,41 +506,6 @@ function protectedNodRooms(game: A2D) {
     return rooms;
 }
 
-class DarkAngel extends A2dCharacter {
-    private pursuit?: { target: Character, destination: Location, remaining: number };
-
-    protected override movementCost() {
-        return 5 + Math.floor(Math.random() * 6);
-    }
-
-    override async depart(character: Character, direction: string) {
-        // Leaving combat clears the attack timer, even during a chase.
-        const destination = this.location?.adjacent.get(direction);
-        const timer = this.hasTimer('attack');
-        if (this.chase && this.attackTarget === character && destination && timer) {
-            this.pursuit = { target: character, destination, remaining: timer.time };
-        }
-        await super.depart(character, direction);
-    }
-
-    protected override async completeStep(direction: string) {
-        const pursuit = this.pursuit;
-        this.pursuit = undefined;
-        if (pursuit && pursuit.destination === this.location?.adjacent.get(direction)) {
-            this.pursuing = pursuit.target;
-        }
-        try {
-            await super.completeStep(direction);
-        } finally {
-            this.pursuing = undefined;
-        }
-        const timer = this.hasTimer('attack');
-        if (pursuit && timer && this.location === pursuit.destination && this.attackTarget === pursuit.target) {
-            timer.time = Math.min(timer.time, pursuit.remaining);
-        }
-    }
-}
-
 class FarmAnimal extends A2dCharacter {
     override async respawn() {
         const home = this.respawnLocation && this.game.find_location(this.respawnLocation);
@@ -2176,7 +2141,7 @@ const characters = {
 
     dark_angel(game: GameState) {
         const hasPass = (character: Character) => character.flags.orc_pass && !character.flags.enemy_of_orcs;
-        return new DarkAngel({
+        return new A2dCharacter({
             game: game,
             key: 'dark angel',
             chase: true,

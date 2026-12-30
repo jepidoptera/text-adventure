@@ -204,6 +204,7 @@ class Character {
     armor: { [key: string]: Item } = {};
     base_damage: Partial<{ [key in DamageTypes]: number }> = {};
     readonly buffs: { [key: string]: Buff } = {};
+    readonly armorReady?: Promise<void>;
     location: Location | null = null;
     backDirection: string = '';
 
@@ -231,33 +232,25 @@ class Character {
 
     pendingDodge?: { direction: string, attempted: Set<Character> };
 
-    private crosses(blocker: Character, direction: string) {
-        const crossesCenter = this.roomPosition !== 'center' && this.roomPosition !== direction;
-        return this.hostileAt(blocker, direction) || (crossesCenter && this.hostileAt(blocker, 'center'));
-    }
-
     canBlock(mover: Character) {
-        const move = mover.pendingDodge;
-        return !!move && !mover.dead && !move.attempted.has(this) && mover.crosses(this, move.direction);
+        return !mover.dead && mover.hostileAt(this, this.roomPosition) &&
+            this.game.movement.canBlock<Character>(this, mover);
     }
 
     protected async blockMove(mover: Character) {
         const move = mover.pendingDodge;
         if (!move || !this.canBlock(mover)) return;
-        move.attempted.add(this);
-        await this.strikeBlock(mover, () => {
-            mover.pendingDodge = undefined;
+        await this.game.movement.block<Character>(this, mover, hit => this.strikeBlock(mover, () => {
+            hit();
             if (mover.isPlayer) mover.print(`${caps(this.name)} blocks your way!`);
             if (this.isPlayer) this.print(`You block ${mover.name}'s way!`);
             if (!mover.isPlayer) mover.retryStep(move.direction);
-        });
-        this.time -= 5;
+        }));
     }
 
     async finishDodge() {
-        const move = this.pendingDodge;
-        if (!move || this.time < 0) return;
-        this.pendingDodge = undefined;
+        const move = this.game.movement.finish<Character>(this);
+        if (!move) return;
         if (this.dead) return;
         const destination = this.location?.adjacent.get(move.direction);
         if (destination && this.canFit(destination)) {
@@ -274,7 +267,7 @@ class Character {
     size: number;
     flags: { [key: string]: any } = {};
     attackTarget: Character | null = null;
-    private _onEncounter: ((character: Character) => Promise<void>) | undefined;
+    protected _onEncounter: ((character: Character) => Promise<void>) | undefined;
     private _onDeparture: ((character: Character, direction: string) => Promise<void>) | undefined;
     private _allowDeparture: ((character: Character, direction: string) => Promise<boolean>) | undefined;
     private _onEnter: Action | undefined;
@@ -282,7 +275,7 @@ class Character {
     private _onSlay: Action | undefined;
     private _onDeath: Action | undefined;
     private _onAttack: Action[];
-    private _onIdle: Action | null = null;
+    protected _onIdle: Action | null = null;
     private _fightMove: Action | undefined;
     private _onRespawn: Action | undefined;
     private _onDialog: Action | undefined = async () => { this.game.print("They don't want to talk") };
@@ -293,6 +286,7 @@ class Character {
     chase: boolean = false;
     // Set only while entering the next room in an ongoing pursuit.
     pursuing?: Character;
+    private pursuit?: { target: Character, destination: Location, remaining: number };
     respawnTime: number = 0;
     respawnCountdown: number = 0;
     respawnLocation: string | number | undefined;
@@ -413,7 +407,7 @@ class Character {
         this.following = following;
         this.flags = flags;
         if (buff) { this.addBuff(new Buff({ name: 'innate', ...buff })); }
-        if (armor) { this.addBuff(new Buff({ name: 'armor', plus: { defense: armor } })) }
+        if (armor) this.armorReady = this.addBuff(new Buff({ name: 'armor', plus: { defense: armor } }));
         this.size = size;
         this.actionTiming = Object.keys(timeCost).reduce((acc, key) => { acc[key] = 0; return acc }, {} as Record<string, number>);
         this._onAttack = [
@@ -593,6 +587,10 @@ class Character {
         return this.attackTarget != null && this.attackTarget.hp > 0 && this.attackTarget.location == this.location;
     }
 
+    async notifyAttack(attacker: Character) {
+        for (const action of this._onAttack) await action.call(this, attacker);
+    }
+
     async fight(enemy: Character | null = null) {
         if (this.dead && enemy != null) return;
         if (this.pacifist) return;
@@ -600,9 +598,7 @@ class Character {
         if (enemy && this.attackTarget === enemy && this.hasAttackTarget &&
             this.hasTimer('attack') && this.game.combatManager.getEnemies(this).includes(enemy)) return;
         if (enemy?.pacifist) {
-            for (let action of enemy?._onAttack || []) {
-                await action.call(enemy, this);
-            }
+            await enemy.notifyAttack(this);
             return;
         }
         if (enemy === null) {
@@ -622,11 +618,9 @@ class Character {
                 if (!this.hasTimer('attack')) {
                     debug?.(`${this.name} intiates attack against ${enemy.name}.`)
                     this.clear_actions();
-                    this.onTimer({ command: 'attack', time: 10, repeat: true });
+                    this.reactionQueue.push(this.game.scheduler.attackTimer());
                 }
-                for (let action of enemy?._onAttack || []) {
-                    await action.call(enemy, this);
-                }
+                await enemy.notifyAttack(this);
             }
         }
     }
@@ -834,18 +828,11 @@ class Character {
     async go(direction: string): Promise<void> {
         // no check is performed here, so can_go should be called first
         if (!this.location?.adjacent.has(direction) || this.pendingDodge) return;
-        const blockers = this.location.characters.filter(c => this.crosses(c, direction));
-        if (!blockers.length) return this.completeStep(direction);
-
-        // Movement commands already paid ten ticks. Stay at the entrance
-        // during the remaining recovery window so the player can intervene.
-        this.time -= 5;
-        this.pendingDodge = { direction, attempted: new Set() };
-        blockers.sort((a, b) => Number(b.roomPosition === 'center') - Number(a.roomPosition === 'center'));
-        for (const blocker of blockers) {
-            if (!this.pendingDodge || this.dead) break;
-            if (!blocker.isPlayer) await blocker.blockMove(this);
-        }
+        const contested = await this.game.movement.start<Character>(this, direction, this.location.characters,
+            other => this.hostileAt(other, other.roomPosition),
+            async blocker => { if (!this.dead) await blocker.blockMove(this); },
+            this.game.movement.stepTicks);
+        if (!contested) await this.completeStep(direction);
     }
 
     protected async completeStep(direction: string) {
@@ -860,7 +847,18 @@ class Character {
                     await character.depart(this, direction);
                 }
             }
-            await this.relocate(newLocation, undefined, this.backDirection);
+            const pursuit = this.pursuit;
+            this.pursuit = undefined;
+            if (pursuit?.destination === newLocation) this.pursuing = pursuit.target;
+            try {
+                await this.relocate(newLocation, undefined, this.backDirection);
+            } finally {
+                this.pursuing = undefined;
+            }
+            const timer = this.hasTimer('attack');
+            if (timer && pursuit?.destination === newLocation && this.attackTarget === pursuit.target) {
+                timer.time = Math.min(timer.time, pursuit.remaining);
+            }
         }
     }
 
@@ -1055,6 +1053,12 @@ class Character {
         return this;
     }
 
+    get hasDialog() { return !!this._onDialog; }
+
+    async performFightMove() {
+        await this._fightMove?.();
+    }
+
     onRespawn(action: (this: Character) => Promise<void>) {
         this._onRespawn = action.bind(this);
         return this;
@@ -1125,6 +1129,10 @@ class Character {
 
     private followDeparture(character: Character, direction: string) {
         if (this.attackTarget == character && this.chase) {
+            // Departure clears combat timers. Keep the countdown for this pursuit only.
+            const destination = this.location?.adjacent.get(direction);
+            const timer = this.hasTimer('attack');
+            this.pursuit = destination && timer ? { target: character, destination, remaining: timer.time } : undefined;
             // give chase
             debug?.(`${this.name} chases ${character.name} ${direction}!`)
             this.action({ command: `go ${direction}` });
@@ -1210,8 +1218,9 @@ class Character {
         const room = this.location;
         await this.executeAction(action);
         if (room && room === this.location && !this.dead && !this.pendingDodge && this.roomPosition !== 'center' &&
-            action.command !== 'recover' && !room.characters.some(c => this.hostileAt(c, 'center'))) {
-            this.setRoomPosition();
+            action.command !== 'recover') {
+            const occupied = room.characters.some(c => this.hostileAt(c, 'center'));
+            this.setRoomPosition(this.game.movement.afterAction(this.roomPosition, occupied));
         }
     }
 
@@ -1232,7 +1241,7 @@ class Character {
     }
 
     protected movementCost(time: number) {
-        return time;
+        return this.chase ? this.game.movement.pursuitTicks() : time;
     }
 
     protected async executeAction({ command, time }: { command: string, time: number }) {
@@ -1250,7 +1259,7 @@ class Character {
         } else if (verb == 'attack') {
             if (this.attackTarget && this.attackTarget.location === this.location) {
                 await this.attack(this.attackTarget, this.weaponName, this.base_damage);
-                if (!this.attackTarget?.dead) await this._fightMove?.();
+                if (!this.attackTarget?.dead) await this.performFightMove();
             } else {
                 this.attackTarget = null;
                 // this.fighting = false;

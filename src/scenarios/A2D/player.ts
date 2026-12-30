@@ -231,7 +231,7 @@ class Player extends A2dCharacter {
         this.addAction('heal', 10, this.heal);
         this.addAction('rest', 0, this.rest);
         // blockMove charges only an actual interception, after the roll.
-        this.addAction('block', 5, this.block);
+        this.addAction('block', this.game.movement.blockTicks, this.block);
         this.addAction(['talk', 'talk to'], 10, this.talkTo);
         this.addAction(['attack', 'fight'], 10, async (name: string) => {
             await this.right_attack(name || this.attackTarget || null);
@@ -685,14 +685,8 @@ class Player extends A2dCharacter {
         } else {
             this.useWeapon('right hand');
             const accuracy = this.coordination;
-            // P(accuracy * U >= evasion * V) for independent uniform rolls.
-            const chance = (c: Character) => {
-                const evasion = c.evasionLimit;
-                const hit = evasion <= 0 ? 1 : accuracy <= evasion
-                    ? accuracy / (2 * evasion) : 1 - evasion / (2 * accuracy);
-                return c.invisible > 0 ? hit / 4 : hit;
-            };
-            target = candidates.reduce((best, c) => chance(c) > chance(best) ? c : best);
+            const chance = (c: Character) => this.game.movement.hitChance(accuracy, c.evasionLimit, c.invisible > 0);
+            target = this.game.movement.best(candidates, chance);
         }
         if (!target) {
             this.print("You can't block that character.");

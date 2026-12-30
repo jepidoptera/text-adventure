@@ -6,8 +6,12 @@ import { Character, Buff } from './character.js'
 import { randomChoice, parseColoredText, generateSessionID } from './utils.js'
 import { colorDict } from './colors.js';
 import { CombatManager } from './combat.js';
+import { CombatScheduler } from './scheduler.js';
+import { RoomMovement } from './movement.js';
 
 abstract class GameState {
+    readonly scheduler = new CombatScheduler();
+    readonly movement = new RoomMovement();
     private outputCache: any[] = [];
     private wss?: WebSocket;
     flags: { [key: string]: any } = {};

@@ -157,20 +157,17 @@ class A2D extends GameState {
             if (!characters.includes(this.player)) {
                 throw new Error('player is not in characters list');
             }
-            // Finish crossings due this tick before anyone can respond to them,
-            // regardless of where the player appears in the turn order.
-            for (const character of characters) {
-                if (!character.dead && (character !== this.player || !this.player.resting)) {
-                    character.time += character.speed;
-                }
-            }
-            for (const character of characters) {
-                if (character.pendingDodge) await character.finishDodge();
-            }
-            for (let character of characters) {
-                if (this.player.dead) {
-                    break;
-                } else if (!character.dead) {
+            await this.scheduler.tick(characters, {
+                active: character => !character.dead,
+                paused: character => character === activePlayer && activePlayer.resting,
+                stopped: () => activePlayer.dead || activePlayer.quitRequested || this.player !== activePlayer,
+                finish: async character => {
+                    if (character.pendingDodge) await character.finishDodge();
+                },
+                react: async (character, command) => {
+                    await character.execute({ command, time: 0 });
+                },
+                turn: async character => {
                     if (debug && character.isPlayer) {
                         debug?.(`player time: ${character.time}`);
                         debug?.(`player next action: ${character.actionQueue[0]?.command}`);
@@ -182,29 +179,10 @@ class A2D extends GameState {
                             }
                         })
                     }
-                    for (let reaction of character.reactionQueue) {
-                        reaction.time -= character.speed;
-                        if (reaction.time <= 0) {
-                            // console.log(character.name, 'executing reaction', reaction.command)
-                            await character.execute({ command: reaction.command, time: 0 });
-                            if (reaction.repeat) {
-                                reaction.time += reaction.repeat;
-                            } else {
-                                character.reactionQueue = character.reactionQueue.filter(r => r !== reaction);
-                            }
-                        }
-                    }
-                    if (character.time >= 0) {
-                        await character.turn();
-                        // Send the player's response before advancing the rest of the world.
-                        if (character === activePlayer) this.flushOutput();
-                        if (activePlayer.quitRequested) {
-                            clearInterval(this.respawnInterval);
-                            return this.start();
-                        }
-                        // Loading replaces the entire world, including this turn's roster.
-                        if (this.player !== activePlayer) break;
-                    }
+                    await character.turn();
+                    if (character === activePlayer) this.flushOutput();
+                },
+                after: async character => {
                     // A rest round represents one full player turn (ten buff ticks).
                     // Advance it here instead of also applying the ordinary single tick.
                     const ticks = character === activePlayer && activePlayer.resting ? 10 : 1;
@@ -215,10 +193,17 @@ class A2D extends GameState {
                         }
                         if (character.dead || (ticks > 1 && !activePlayer.resting)) break;
                     }
-                } else if (character.respawnCountdown < 0) {
-                    character.respawnCountdown = 0;
-                    await character.respawn();
-                }
+                },
+                inactive: async character => {
+                    if (character.dead && character.respawnCountdown < 0) {
+                        character.respawnCountdown = 0;
+                        await character.respawn();
+                    }
+                },
+            });
+            if (activePlayer.quitRequested) {
+                clearInterval(this.respawnInterval);
+                return this.start();
             }
             debug?.('------------------------Character loop complete------------------------')
             // await this.pause(0.01);
