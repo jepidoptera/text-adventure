@@ -19,13 +19,11 @@
         "strictFunctionTypes": true,
         "strictBindCallApply": true,
         "noImplicitThis": true,
-        "alwaysStrict": true,
         "moduleResolution": "bundler",
         "outDir": "dist",
         "lib": [
             "esnext"
-        ],
-        "baseUrl": "./",
+        ]
     },
     "ts-node": {
         "transpileOnly": true,
