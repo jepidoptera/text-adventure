@@ -441,9 +441,9 @@ class Player extends A2dCharacter {
         }
         const [interval, message]: [number, string] = penalty >= 1 ? [2, 'You are starving!']
             : penalty >= 0.75 ? [3, 'You feel faint from hunger.']
-            : penalty >= 0.5 ? [5, 'Your stomach aches with hunger.']
-            : penalty >= 0.25 ? [8, 'You are hungry.']
-            : [12, 'Your stomach grumbles.'];
+                : penalty >= 0.5 ? [5, 'Your stomach aches with hunger.']
+                    : penalty >= 0.25 ? [8, 'You are hungry.']
+                        : [12, 'Your stomach grumbles.'];
         if (!starvationDamage && ++this.commandsSinceHungerWarning < interval) return;
         this.commandsSinceHungerWarning = 0;
         this.color(magenta, darkwhite);
@@ -976,7 +976,7 @@ class Player extends A2dCharacter {
         const lostSP = Math.ceil(super.max_sp) - Math.ceil(this.max_sp)
         if (lostSP > 0) this.print(`Hunger: -${lostSP} max SP`)
         for (let buff of Object.values(this.buffs)) {
-            const status = buff.display(true)
+            const status = buff.display()
             if (status) {
                 this.print(status)
                 continue

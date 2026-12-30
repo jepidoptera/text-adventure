@@ -3881,8 +3881,8 @@ const characters = {
             this.print("Sorry about that.");
             this.print("I like meat.  My father was a butcher, his father before him...");
             await this.pause(2);
-            for (let a = 0; a < 25; a++) {
-                this.print("and his father before him,", 1);
+            for (let a = 0; a < 7; a++) {
+                this.print("and his father before him, and his father before him, and his father before him,");
             }            // Next
             this.print();
             this.print("As you can see I come from a long line of butchers, and I'm proud!");
@@ -4463,7 +4463,7 @@ const characters = {
     lion(game: GameState, savedName?: string) {
         const gender = savedName === 'lioness' ? 'female'
             : savedName === 'lion' ? 'male'
-            : randomChoice(['male', 'female'] as const);
+                : randomChoice(['male', 'female'] as const);
         return new A2dCharacter({
             game: game,
             key: gender == 'male' ? 'lion' : 'lioness',

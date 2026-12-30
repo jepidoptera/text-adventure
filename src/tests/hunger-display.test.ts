@@ -42,9 +42,11 @@ test('buffs shows applied defense, additive bonuses and the next poison payout',
         await poison.turn();
     }
     await player.checkBuffs();
-    expect(print).toHaveBeenCalledWith(expect.stringContaining('Shield: +19 defense'));
+    expect(print).toHaveBeenCalledWith('<brightcyan>Shield: 19');
+    expect(shield.display(true)).toContain('Shield: +19 defense');
     expect(print).toHaveBeenCalledWith(expect.stringContaining('Bloodlust: +14 strength, +3.44 coordination'));
-    expect(print).toHaveBeenCalledWith(expect.stringContaining('Poison: -9 HP next hit'));
+    expect(print).toHaveBeenCalledWith('<green>Poison: 9');
+    expect(poison.display(true)).toContain('Poison: -9 HP next hit');
     for (let i = 0; i < 5; i++) await poison.turn();
     expect(Math.ceil((hurt.mock.calls[0][0] as {poison: number}).poison)).toBe(9);
     expect(poison.display()).toBe('<green>Poison: 8');
