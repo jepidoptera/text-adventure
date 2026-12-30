@@ -96,7 +96,7 @@ test('melee opens combat and repeated attacks give the defender turns', async ()
     const { game, player, npc, input } = await setup();
     const swing = jest.spyOn(player, 'attack').mockResolvedValue(undefined);
     const reply = jest.spyOn(npc, 'attack').mockResolvedValue(undefined);
-    input.mockResolvedValueOnce('attack watcher').mockResolvedValueOnce('attack').mockResolvedValueOnce('attack');
+    input.mockResolvedValueOnce('attack watcher').mockResolvedValueOnce('attack watcher').mockResolvedValueOnce('attack watcher');
     await expect(game.main()).rejects.toBe(stop);
     expect(player.fighting).toBe(true);
     expect(player.attackTarget).toBe(npc);

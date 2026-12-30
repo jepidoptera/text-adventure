@@ -42,6 +42,23 @@ test('an enemy starting combat announces initiative once', async () => {
     expect(log.mock.calls.filter(([line]) => line?.includes('takes the initiative to attack you!'))).toHaveLength(1);
 });
 
+test('get requires an item name', async () => {
+    const { player, log } = await setup();
+    await player.execute({ command: 'get', time: 10 });
+    expect(log).toHaveBeenCalledWith("You'll have to be more specific.");
+});
+
+test.each(['attack', 'fight'])('%s requires a target even during combat', async command => {
+    const { player, npc, log } = await setup();
+    await player.fight(await npc('runner'));
+    const swing = jest.spyOn(player, 'right_attack').mockResolvedValue(undefined);
+    await player.execute({ command, time: 10 });
+    expect(log).toHaveBeenCalledWith("You'll have to be more specific.");
+    expect(swing).not.toHaveBeenCalled();
+    await player.execute({ command: 'attack', time: 0 });
+    expect(swing).toHaveBeenCalledWith(player.attackTarget);
+});
+
 test('entry, action, and return direction are independent', async () => {
     const { player, npc } = await setup();
     expect(player.roomPosition).toBe('north');

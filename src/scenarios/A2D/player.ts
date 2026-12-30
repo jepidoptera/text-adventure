@@ -519,6 +519,11 @@ class Player extends A2dCharacter {
         //     time = next_action?.time ?? 1;
         // }
         debug?.(`player executes action ${command}`)
+        // Automatic attacks use the same command with zero time.
+        if (time > 0 && /^(attack|fight|get)\s*$/.test(command)) {
+            this.print("You'll have to be more specific.");
+            return;
+        }
         if (command !== 'block' && !command.startsWith('block ')) this.time -= time;
         // A manual swing replaces the next automatic one. Timer reactions cost zero.
         if (time > 0 && /^(attack|fight)( |$)/.test(command)) {
@@ -1603,7 +1608,7 @@ class Player extends A2dCharacter {
         print("  wear [item]  |  remove [item]   Equip or remove armor and rings.")
         print("  Right   wield [weapon]      Left   wield2 [weapon] or left wield [weapon]")
         print("Combat and recovery")
-        print("  attack [name] or fight [name]   Omit the name for your current enemy.")
+        print("  attack <name> or fight <name>   Attack the named enemy.")
         print("  left attack or \\   Strike with your left hand.    flee   Run away.")
         print("  block [name]   Stop an escaping enemy. Omit the name for the best odds.")
         print("  ready [bow]   Equip a bow.    shoot [name]   Fire an arrow.")
