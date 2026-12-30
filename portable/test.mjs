@@ -25,7 +25,7 @@ try {
     const send=(route,opts)=>fetch(url+route,{...opts,headers:{...opts.headers,Origin:new URL(url).origin}});
     async function play(keys){
         const spans=[],el={style:{},classList:{remove(){}},addEventListener(){},appendChild(x){spans.push(x)},getElementsByTagName(){return spans}};
-        const ctx=vm.createContext({document:{getElementById(){return el},createElement(){return {dataset:{},style:{}}},addEventListener(t,fn){this[t]=fn}},window:el,console:{...console,log(){}},structuredClone,queueMicrotask,setTimeout:fn=>setTimeout(fn,0),clearTimeout,setInterval:()=>0,clearInterval,fetch:send});
+        const ctx=vm.createContext({document:{getElementById(id){return id==='a2-gift'?null:el},createElement(){return {dataset:{},style:{}}},addEventListener(t,fn){this[t]=fn}},window:el,console:{...console,log(){}},structuredClone,queueMicrotask,setTimeout:fn=>setTimeout(fn,0),clearTimeout,setInterval:()=>0,clearInterval,fetch:send});
         vm.runInContext(source,ctx);
         for(const key of keys) ctx.document.keydown({key});
         await wait(1400);

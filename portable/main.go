@@ -30,7 +30,7 @@ var validSave = func(data []byte, key string) bool {
 		Version int
 		State   struct{ Name string }
 	}
-	return json.Unmarshal(data, &doc) == nil && doc.Version == 1 && strings.ToLower(strings.TrimSpace(doc.State.Name)) == key
+	return json.Unmarshal(data, &doc) == nil && (doc.Version == 1 || doc.Version == 2) && strings.ToLower(strings.TrimSpace(doc.State.Name)) == key
 }
 
 func store(root *os.Root, name string, data []byte) error {
