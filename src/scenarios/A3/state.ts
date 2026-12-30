@@ -1,8 +1,43 @@
+export interface NpcFlags {
+    angry?: boolean;
+    reformed?: boolean;
+    pacified?: boolean;
+    stationary?: boolean;
+    sitting?: boolean;
+    waiting?: boolean;
+    chase?: boolean;
+    retreating?: boolean;
+    roomPosition?: string;
+}
+
+// Version 1 combined AI instructions and quest state in a single per-slot string.
+// Only restore mutable state. The factories now supply the actions themselves.
+export function importNpcFlags(legacy: string[]): Record<number, NpcFlags> {
+    const result: Record<number, NpcFlags> = {};
+    legacy.forEach((value, slot) => {
+        if (typeof value !== "string") return;
+        const flags: NpcFlags = {};
+        if (value.includes("angry")) flags.angry = true;
+        if (value.includes("reformed")) flags.reformed = true;
+        if (value.includes("chase")) flags.chase = true;
+        if (value.includes("retreating")) flags.retreating = true;
+        if (value.includes("sitting")) flags.sitting = true;
+        if (value.includes("wait")) flags.waiting = true;
+        if (slot === 24 && !value.includes("areaw")) flags.stationary = true;
+        if (slot === 35 && !value.includes("wander")) flags.stationary = true;
+        if (value === "angry") flags.stationary = true;
+        if (Object.keys(flags).length) result[slot] = flags;
+    });
+    return result;
+}
+
 export function initialState() {
     return {
+        playerPosition: "center",
+        entrances: {} as Record<number, {room: number, position: string}>,
         b_n: Array.from({ length: 301 }, () => ""),
         b: Array.from({ length: 301 }, () => 0),
-        b_a: Array.from({ length: 301 }, () => ""),
+        npcFlags: {} as Record<number, NpcFlags>,
         b_t: Array.from({ length: 301 }, () => 0),
         sb_hp: 0,
         sb_mhp: 0,

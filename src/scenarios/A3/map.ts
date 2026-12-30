@@ -38,9 +38,9 @@ export const rooms: [number,number,number,number,number,number,string,number,num
     [36, 46, 7, 37, 47, 1, "Ebon Street", 79, 91],
     [37, 36, 0, 38, 0, 0, "Overgrown Dirt Path", 79, 92],
     [38, 37, 0, 39, 0, 0, "Overgrown Dirt Path", 79, 93],
-    [39, 38, 0, 40, 120, 0, "Overgrown Dirt Path", 79, 94],
-    [40, 39, 43, 44, 41, 0, "Abandoned Mansion - Parlor", 79, 95],
-    [41, 0, 40, 42, 0, 0, "Abandoned Mansion, West Wing", 78, 95],
+    [39, 38, 0, 548, 120, 0, "Overgrown Dirt Path", 79, 94],
+    [40, 548, 43, 44, 41, 0, "Abandoned Mansion - Parlor", 79, 95],
+    [41, 547, 40, 42, 546, 0, "Abandoned Mansion, West Wing", 78, 95],
     [42, 41, 0, 0, 45, 0, "Observatory", 78, 96],
     [43, 0, 0, 0, 40, 22, "Abandoned Mansion, East Wing Bedroom", 80, 95],
     [44, 40, 35, 0, 0, 0, "Abandoned Mansion, South Wing", 79, 96],
@@ -546,4 +546,8 @@ export const rooms: [number,number,number,number,number,number,string,number,num
     [543, 0, 0, 542, 0, 0, "Balcony Ledge", 78, 69],
     [544, 0, 541, 545, 0, 0, "Courtyard", 76, 70],
     [545, 544, 0, 0, 0, 0, "Pond Garden", 76, 71],
+    [546, 0, 41, 0, 0, 0, "Abandoned Mansion, West Wing Bedroom", 77, 95],
+    // The nursery shares coordinates with the hut, but only opens onto the West Wing.
+    [547, 0, 0, 41, 0, 30, "Abandoned Mansion, Nursery", 78, 94],
+    [548, 39, 0, 40, 0, 0, "Abandoned Mansion - Foyer", 79, 94.5],
 ]

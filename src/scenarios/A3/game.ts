@@ -1,10 +1,14 @@
+import { A3Character, characters, type BattleStats } from "./characters.js";
+import type { Location } from "../../game/location.js";
 import { GameState } from "../../game/game.js";
 import { qbColors } from "../../game/colors.js";
 import { rooms } from "./map.js";
-import { initialState } from "./state.js";
+import { initialState, importNpcFlags } from "./state.js";
 
 // VB6 strings use 1-based positions. Preserve Str's leading space and CInt's
 // round-to-even rule. The scenario uses -1 for True, including in arithmetic.
+const nursery = 547;
+const storyTitle = "The Jespridge and the Wolf";
 const clock = () => Date.now() / 1000;
 const len = (value: string) => value.length;
 const lower = (value: unknown) => String(value).toLowerCase();
@@ -37,8 +41,113 @@ class Restart extends Error {}
  * Each connection owns its own world, including mutable doors and NPCs.
  */
 export class A3 extends GameState {
-    readonly characterTemplates = {};
+    readonly characterTemplates = characters;
+    // Keep runtime objects out of saves and rollback snapshots.
+    private readonly scripted = new Map<number, A3Character>();
+    declare player: A3Character;
+    private readonly roomIndex = new Map<number, Location>();
+
+    // Numbered rooms and slots remain the save format. Rebuild engine references on load.
+    private syncLocation(actor: A3Character) {
+        const room = this.roomIndex.get(actor.room) ?? null;
+        if (room === actor.location) return;
+        actor.location?.removeCharacter(actor);
+        actor.location = room;
+        room?.addCharacter(actor);
+    }
+
+    private refreshExits(id: number) {
+        const room = this.roomIndex.get(id);
+        if (!room) return;
+        const s = this.state;
+        room.name = s.desc[id];
+        room.adjacent.clear();
+        for (const [direction, rooms] of Object.entries({north: s.no, east: s.ea, south: s.so, west: s.we})) {
+            const exit = this.roomIndex.get(rooms[id]);
+            if (exit) room.adjacent.set(direction, exit);
+        }
+    }
+
+    scriptedCharacter(slot: number): A3Character | undefined {
+        if (slot <= 0) return;
+        const name = this.state.b_n[slot];
+        const key = name?.toLowerCase();
+        let npc = this.scripted.get(slot);
+        if (npc && (npc.key !== key || !this.state.b[slot])) {
+            npc.location?.removeCharacter(npc);
+            npc.location = null;
+            this.scripted.delete(slot);
+            npc = undefined;
+        }
+        if (!this.state.b[slot] || !Object.hasOwn(this.characterTemplates, key)) return;
+        if (!npc) {
+            npc = this.characterTemplates[key](this);
+            npc.slot = slot;
+            npc.unique_id = "a3_" + slot;
+            npc.initializeSlot(this.state.npcFlags[slot] ??= {}, false);
+            this.scripted.set(slot, npc);
+        }
+        npc.name = name;
+        this.syncLocation(npc);
+        return npc;
+    }
+
+    override get characters(): A3Character[] {
+        const roster: A3Character[] = [];
+        this.state.b.forEach((room, slot) => {
+            if (!room && !this.scripted.has(slot)) return;
+            const npc = this.scriptedCharacter(slot);
+            if (npc) roster.push(npc);
+        });
+        return roster;
+    }
+
+    placeCharacter(slot: number, room: number, name: string, preserve = false) {
+        const s = this.state;
+        s.b[slot] = room;
+        s.b_n[slot] = name;
+        const npc = this.scriptedCharacter(slot);
+        if (npc && !preserve) npc.initializeSlot(s.npcFlags[slot] = {}, true);
+    }
+
+    private async restoreCharacters() {
+        const s = this.state;
+        const locations: Parameters<GameState["loadScenario"]>[0]["locations"] = {};
+        s.desc.forEach((name, id) => {
+            if (id && name) locations[id] = { name, x: s.mapx[id], y: s.mapy[id], adjacent: {} };
+        });
+        // The original spawner also uses four rooms absent from the playable map.
+        // Keep their identities for scripts and saves without adding any exits.
+        for (const id of [560, 561, 564, 569]) locations[id] ??= {name: "", adjacent: {}};
+        await super.loadScenario({ locations, flags: {} });
+        this.roomIndex.clear();
+        for (const key of Object.keys(locations)) {
+            const room = this.find_location(key);
+            if (room) this.roomIndex.set(Number(key), room);
+        }
+        for (const id of this.roomIndex.keys()) this.refreshExits(id);
+        this.scripted.clear();
+        this.pursuers.clear();
+        this.player = this.characterTemplates.player(this);
+        this.player.unique_id = "player";
+        s.b.forEach((room, slot) => { if (room) this.scriptedCharacter(slot); });
+        this.syncPlayer();
+    }
+
+    private syncPlayer() {
+        const s = this.state;
+        this.syncLocation(this.player);
+        this.refreshExits(s.r);
+        Object.assign(this.player, { hp: s.hp, sp: s.sp, mp: s.mp });
+        Object.assign(this.player.base_stats, {
+            max_hp: s.mhp, max_sp: s.msp, max_mp: s.mmp,
+            strength: s.attack, agility: s.agility, coordination: s.coor, magic_level: s.maglev,
+        });
+    }
+
     state = initialState();
+    // Transfers active pursuers to the destination's combat roster during Move/Look.
+    private pursuers = new Map<number, { remaining: number, recovery: number, playerTime: number, hp: number, exp: number }>();
     private stopped = false;
     private iterations = 0;
 
@@ -47,7 +156,7 @@ export class A3 extends GameState {
         this.on_input = null;
     }
 
-    private guard() {
+    guard() {
         if (this.stopped) throw new Restart();
         if (++this.iterations > 10000) throw new Error("A3 loop exceeded its turn limit");
     }
@@ -55,16 +164,20 @@ export class A3 extends GameState {
     async start() {
         while (!this.stopped) {
             this.state = initialState();
+            this.scripted.clear();
+            this.pursuers.clear();
             try {
                 await this.BeginGame();
                 while (!this.stopped) {
                     const checkpoint = structuredClone(this.state);
                     try {
                         await this.A3Main();
+                        this.syncPlayer();
                     } catch (error) {
                         if (error instanceof Restart) throw error;
                         console.error("A3 turn failed", error);
                         this.state = checkpoint;
+                        await this.restoreCharacters();
                         this.ink(4, 7);
                         this.say("That turn failed. Restored the previous turn. Press any key.");
                         await this.GetKey();
@@ -83,10 +196,10 @@ export class A3 extends GameState {
         }
     }
 
-    private say(value: unknown = "", extend = 0) {
+    say(value: unknown = "", extend = 0) {
         this.print(String(value), extend);
     }
-    private ink(fg: number, bg?: number) {
+    ink(fg: number, bg?: number) {
         this.color(qbColors[fg], bg == null ? undefined : qbColors[bg]);
     }
     private position(row: number, column: number) {
@@ -96,7 +209,7 @@ export class A3 extends GameState {
         this.iterations = 0;
         return (await this.input(prompt)).trim().slice(0, 160);
     }
-    private async GetKey() {
+    async GetKey() {
         this.iterations = 0;
         const key = await this.getKey();
         if (key === "Enter") return "\r";
@@ -104,11 +217,11 @@ export class A3 extends GameState {
         if (key === "ArrowDown") return "\0P";
         return key;
     }
-    private async GetYN() {
+    async GetYN() {
         this.iterations = 0;
         return (await this.getKey(["y", "n"])).toLowerCase();
     }
-    private async InLineMenu(...options: string[]) {
+    async InLineMenu(...options: string[]) {
         let selected = 0;
         for (;;) {
             options.forEach((option, i) => {
@@ -121,7 +234,7 @@ export class A3 extends GameState {
             selected = (selected + (key === "\0H" ? -1 : 1) + options.length) % options.length;
         }
     }
-    private async Pause(seconds: number) {
+    async Pause(seconds: number) {
         await this.pause(seconds);
         if (this.stopped) throw new Restart();
     }
@@ -160,16 +273,18 @@ export class A3 extends GameState {
         const s = this.state;
         if (s.currentmap) return;
         s.currentmap = filename;
-        for (const [id, n, e, south, w, landmark, desc, x, y] of rooms) {
-            s.no[id] = n;
-            s.ea[id] = e;
-            s.so[id] = south;
-            s.we[id] = w;
-            s.i[id] = landmark;
-            s.desc[id] = desc;
-            s.mapx[id] = x;
-            s.mapy[id] = y;
-        }
+        for (const room of rooms) this.installRoom(room);
+    }
+    private installRoom([id, n, e, south, w, landmark, desc, x, y]: (typeof rooms)[number]) {
+        const s = this.state;
+        s.no[id] = n;
+        s.ea[id] = e;
+        s.so[id] = south;
+        s.we[id] = w;
+        s.i[id] = landmark;
+        s.desc[id] = desc;
+        s.mapx[id] = x;
+        s.mapy[id] = y;
     }
     private async mapScreen() {
         this.say("Press a key to close the map.");
@@ -185,7 +300,8 @@ export class A3 extends GameState {
     }
     private async Save() {
         try {
-            await this._save(this.state.name, { version: 1, savedAt: clock(), state: this.state });
+            for (const npc of this.characters) npc.flags.chase = npc.chase;
+            await this._save(this.state.name, { version: 2, savedAt: clock(), state: this.state });
             this.say("Saved as " + this.state.name + ".");
         } catch {
             this.say("Unable to save this character.");
@@ -197,9 +313,11 @@ export class A3 extends GameState {
             const data = (await this._load(name)) as {
                 version: number;
                 savedAt: number;
-                state: ReturnType<typeof initialState>;
+                state: ReturnType<typeof initialState> & { b_a?: string[] };
             } | null;
-            if (data?.version === 1 && data.state.desc[data.state.r]) {
+            if ((data?.version === 1 || data?.version === 2) && data.state.desc[data.state.r]) {
+                if (data.version === 1) data.state.npcFlags = importNpcFlags(data.state.b_a ?? []);
+                delete data.state.b_a;
                 const elapsed = clock() - data.savedAt;
                 for (const key of ["healtime", "badtime", "daytime", "objtime"] as const) {
                     data.state[key] += elapsed;
@@ -213,7 +331,18 @@ export class A3 extends GameState {
                     }
                 }
                 data.state.acn ||= "none";
+                this.state.playerPosition = "center";
+                this.state.entrances = {};
                 Object.assign(this.state, data.state);
+                // Saves include exits and landmarks. Update only the affected mansion rooms.
+                const needsBook = !this.state.desc[nursery];
+                if (needsBook || !this.state.desc[548]) {
+                    for (const room of rooms) {
+                        if ([39, 40, 41, 546, nursery, 548].includes(room[0])) this.installRoom(room);
+                    }
+                    if (needsBook) await this.CreateOBJ(-nursery, storyTitle);
+                }
+                await this.restoreCharacters();
                 this.CalcAllInv();
                 this.say("Success...");
                 return true;
@@ -363,156 +492,20 @@ export class A3 extends GameState {
     // A3.BAS line 223
     async Badkill(): Promise<void> {
         const s = this.state;
-        let v_wget = Array.from({ length: 11 }, () => "");
-        let v_ngp = 0;
-        let v_z = 0;
         let v_a = 0;
         let v_petup = 0;
-        const choice227 = lower(s.b_n[s.sb_bc]);
-        if (choice227 === "clubman") {
-            v_wget[1] = "club";
-            v_ngp = Math.floor(Math.random() * 6);
-        } else if (choice227 === "swordsman") {
-            v_wget[1] = "shortsword";
-            v_ngp = Math.floor(Math.random() * 12);
-        } else if (choice227 === "ruffian") {
-            v_wget[1] = "club";
-            v_ngp = Math.floor(Math.random() * 6);
-        } else if (choice227 === "stone ogre") {
-            v_wget[1] = "spiked club";
-            v_ngp = Math.floor(Math.random() * 8) + 4;
-        } else if (choice227 === "ogre king") {
-            v_wget[1] = "gleaming sword";
-            v_wget[2] = "ring of strength";
-            v_wget[3] = "bag of gold";
-        } else if (choice227 === "cave troll") {
-            v_wget[1] = "spiked club";
-        } else if (choice227 === "sand golem") {
-            v_wget[1] = "club";
-        } else if (choice227 === "nomad swordsman") {
-            v_wget[1] = "scimitar";
-            v_ngp = Math.floor(Math.random() * 50);
-        } else if (choice227 === "fine gentleman") {
-            v_wget[1] = "rapier";
-            v_wget[2] = "gold watch";
-            v_ngp = 15;
-            s.b_a[s.sb_bc] = "wander/reformed";
-        } else if (choice227 === "police chief") {
-            v_wget[1] = "broadsword";
-            v_ngp = 50;
-        } else if (choice227 === "guard conscript") {
-            v_wget[1] = "shortsword";
-            v_ngp = Math.floor(Math.random() * 10) + 5;
-        } else if (choice227 === "troll") {
-            v_wget[1] = "spiked club";
-            v_ngp = 100;
-            s.sb_exp = s.sb_exp + 200;
-        } else if (choice227 === "wild boar") {
-            v_wget[1] = "side of meat";
-            if (Math.floor(Math.random() * 5) == 1) {
-                v_wget[2] = "boar tusk";
-            }
-        } else if (choice227 === "deer") {
-            v_wget[1] = "venison steak";
-        } else if (choice227 === "fugitive thief") {
-            v_wget[1] = "dagger";
-            v_wget[2] = "club";
-            v_ngp = Math.floor(Math.random() * 45) + 100;
-        } else if (choice227 === "wraith") {
-            v_wget[1] = "tattered scroll";
-            v_ngp = 0;
-            s.sb_exp = s.sb_exp + 250;
-        } else if (choice227 === "wisp") {
-            v_wget[1] = "glammer dust";
-            s.sb_exp = s.sb_exp + 200 + Math.floor(Math.random() * 100);
-        } else if (choice227 === "bearded dwarf") {
-            v_wget[1] = "dwarven staff";
-            v_ngp = 20;
-            s.b_a[s.sb_bc] = "reformed";
-        } else if (choice227 === "governor foot") {
-            v_wget[1] = "monogrammed pen";
-            v_wget[2] = "gold watch";
-            v_ngp = 40;
-            if (s.ass == 1) {
-                this.ink(5);
-                this.say("Assistant -- These things could be worth some serious money.");
-            }
-        } else if (choice227 === "baby spritzer") {
-            v_wget[1] = "spritzer hair";
-        } else if (choice227 === "spritzer") {
-            v_wget[1] = "spritzer hair";
-            v_wget[2] = "spritzer hair";
-        } else if (choice227 === "spindle giant") {
-            v_wget[1] = "ring of life";
-            s.sb_exp = s.sb_exp + 300;
-        } else if (choice227 === "feral dog") {
-            s.sb_exp = s.sb_exp + 50;
-            s.govcount = 40;
-            this.DelOBJ("chicken leg", s.r);
-            if (s.ass == 1) {
-                this.ink(5);
-                this.say("Assistant -- Go back to the watchman now and collect your payment.");
-            }
-        } else if (choice227 === "vagabond") {
-            v_wget[1] = "dagger";
-            v_ngp = Math.floor(Math.random() * 30);
-        } else if (choice227 === "crocodile") {
-            s.sb_exp = s.sb_exp + 130;
-        } else if (choice227 === "river demon") {
-            v_wget[1] = "trident";
-            v_wget[2] = "ring of power";
-        } else if (choice227 === "serpent") {
-            v_wget[1] = "citrus jewel";
-            s.sb_exp = s.sb_exp + 500;
-        } else if (choice227 === "jespridge head" || choice227 === "jespridge tail") {
-            if (s.sb_n == "jespridge head") {
-                v_wget[1] = "jespridge horn";
-            } else {
-                v_wget[1] = "jespridge feather";
-            }
-        } else if (choice227 === "armed thug") {
-            v_wget[1] = "metal bar";
-            if (s.sb_maglev == 0) {
-                this.say("--Potions Dealer flees to the West");
-                await this.CreateOBJ(133, "bag of gold", 771);
-                await this.CreateOBJ(133, "mushroom");
-                await this.CreateOBJ(133, "mushroom");
-                await this.CreateOBJ(133, "flask of wine");
-            }
-        } else if (choice227 === "scrub turkey") {
-            v_wget[1] = "drumstick";
-            v_wget[2] = "wishbone";
-        } else if (choice227 === "wolf") {
-            if (Math.floor(Math.random() * 5) == 1) {
-                v_wget[1] = "wolf fang";
-            }
-        } else if (choice227 === "gatekeeper") {
-            v_wget[1] = "gate key";
-        } else if (choice227 === "doppleganger") {
-            s.sb_exp = s.sb_exp + 150;
-            v_wget[1] = "ochre stone";
-            if (s.sb_n == "Doppleganger") {
-                this.say(" -- Copycat doppleganger melts away into the mists that spawned him.");
-            }
-        } else if (choice227 === "decapod") {
-            s.sb_exp = s.sb_exp + 1000;
-        } else if (choice227 === "beatific monster") {
-            s.sb_exp = s.sb_exp + 2000;
-            v_wget[1] = "death scythe";
-            v_wget[2] = "bag of gold";
-            v_wget[3] = "gold potion";
-            v_wget[4] = "gold potion";
-            s.flags[19] = -1;
-            s.i[143] = 21;
-            s.b[121] = 0;
+        const npc = this.scriptedCharacter(s.sb_bc);
+        if (npc) {
+            npc.hp = s.sb_hp;
+            await npc.die(this.player);
+            this.scripted.delete(s.sb_bc);
         }
+        const gold = npc?.gold ?? 0;
         this.ink(2);
         s.sb_exp = s.sb_exp + (s.psn / 2) * (s.psn + 1);
-        for (v_z = 1; v_z <= 10; v_z += 1) {
-            if (v_wget[v_z] != "") {
-                this.say(concat(s.sb_n, " drops " + v_wget[v_z] + "."));
-                await this.CreateOBJ(s.r, v_wget[v_z]);
-            }
+        for (const drop of npc?.drops ?? []) {
+            this.say(s.sb_n + " drops " + drop + ".");
+            await this.CreateOBJ(s.r, drop);
         }
         if (s.sb_spell != "reincarnate" || s.sb_maglev == 0) {
             s.b[s.sb_bc] = 0;
@@ -525,10 +518,10 @@ export class A3 extends GameState {
         s.sb_exp = round(s.sb_exp);
         this.say(concat(concat("You gain ", s.sb_exp), " EXP."));
         s.xp = s.xp + s.sb_exp;
-        if (v_ngp > 0) {
-            this.say(concat(concat("You gain ", v_ngp), " gold."));
+        if (gold > 0) {
+            this.say(concat(concat("You gain ", gold), " gold."));
         }
-        s.gp = s.gp + v_ngp;
+        s.gp = s.gp + gold;
         for (v_a = 0; v_a <= s.maxpets - 1; v_a += 1) {
             if (s.pet[v_a].xp == -1 && instr(s.pet[v_a].pettype, "familiar") == 0) {
                 this.ink(10);
@@ -549,12 +542,12 @@ export class A3 extends GameState {
             this.ink(5);
             this.say("Assistant -- You can go to Harlan now and have him train your pet.");
         }
-        for (v_a = 1; v_a <= upperBound(s.b); v_a += 1) {
-            if (
-                s.b[v_a] == s.r &&
-                (s.b_n[v_a] == s.b_n[s.sb_bc] || (s.b_a[v_a] == s.b_a[s.sb_bc] && s.b_a[v_a] != ""))
-            ) {
-                s.b_a[v_a] = "angry";
+        // A shared faction is a reason to retaliate. Sharing a movement rule is not.
+        if (npc?.alignment) {
+            for (const ally of this.characters) {
+                if (ally.room === s.r && ally !== npc && ally.alignment === npc.alignment) {
+                    ally.flags.angry = true;
+                }
             }
         }
     }
@@ -564,435 +557,193 @@ export class A3 extends GameState {
         const s = this.state;
         let v_a = 0;
         if (s.b_n[1] != "x") {
-            s.b[1] = 74;
-            s.b_n[1] = "troll";
-            s.b_a[1] = "evil";
+            this.placeCharacter(1, 74, "troll");
         }
-        s.b[2] = 1;
-        s.b_n[2] = "police chief";
-        s.b_a[2] = "Adilon";
-        s.b[3] = 2;
-        s.b_n[3] = "fine gentleman";
-        if (s.b_a[3] == "") {
-            s.b_a[3] = "wander";
-        }
+        this.placeCharacter(2, 1, "police chief");
+        this.placeCharacter(3, 2, "fine gentleman", true);
         if (Math.floor(Math.random() * 3) == 1) {
-            s.b[4] = 71;
-            s.b_n[4] = "wild boar";
-            s.b_a[4] = "areaw";
+            this.placeCharacter(4, 71, "wild boar");
         }
         if (Math.floor(Math.random() * 2) == 1) {
-            s.b[5] = 66;
-            s.b_n[5] = "wolf";
-            s.b_a[5] = "areaw";
+            this.placeCharacter(5, 66, "wolf");
         }
         if (s.b_n[6] != "x") {
-            s.b[6] = 42;
-            s.b_n[6] = "wraith";
-            s.b_a[6] = "evil";
+            this.placeCharacter(6, 42, "wraith");
         }
         if (s.b_n[7] == "x" || s.b_n[7] == "") {
             s.b_t[7] = s.b_t[7] + 1;
-            s.b_n[7] = "stone ogre";
-            s.b_a[7] = "evil";
-            const choice441 = s.b_t[7];
-            if (choice441 === 1 || choice441 === 6) {
-                s.b[7] = 100;
-            } else if (choice441 === 2 || choice441 === 7) {
-                s.b[7] = 101;
-            } else if (choice441 === 3 || choice441 === 8) {
-                s.b[7] = 102;
-            } else if (choice441 === 4 || choice441 === 9) {
-                s.b[7] = 103;
-            } else if (choice441 === 5 || choice441 === 10) {
-                s.b[7] = 105;
-            } else if (choice441 === 11) {
-                s.b_n[7] = "ogre king";
-                s.b[7] = 104;
+            const count = s.b_t[7];
+            if (count === 11) {
+                this.placeCharacter(7, 104, "ogre king");
+            } else {
+                const room = count > 10 ? s.b[7] : [100, 101, 102, 103, 105][(count - 1) % 5];
+                this.placeCharacter(7, room, "stone ogre");
             }
         }
-        s.b_n[8] = "errand girl";
-        s.b[8] = 6;
-        s.b_a[8] = "wander";
-        s.b_n[9] = "peasant worker";
-        s.b[9] = 9;
-        s.b_a[9] = "wander";
+        this.placeCharacter(8, 6, "errand girl");
+        this.placeCharacter(9, 9, "peasant worker");
         for (v_a = 11; v_a <= 14; v_a += 1) {
-            s.b[v_a] = Math.floor(Math.random() * 18 + 52);
-            s.b_n[v_a] = "adder";
-            s.b_a[v_a] = "evil";
+            this.placeCharacter(v_a, Math.floor(Math.random() * 18 + 52), "adder");
         }
         if ((s.b_n[15] == "x" || s.b_n[15] == "") && s.b_t[15] < 4) {
             s.b_t[15] = s.b_t[15] + 1;
-            s.b[15] = 160;
-            s.b_n[15] = "swamp thing";
-            s.b_a[15] = "evil";
+            this.placeCharacter(15, 160, "swamp thing");
         }
-        s.b[16] = 10;
-        s.b_n[16] = "clubman";
-        s.b_a[16] = "angry/wander";
-        s.b[17] = 4;
-        s.b_n[17] = "clubman";
-        s.b_a[17] = "angry/wander";
-        s.b[18] = 5;
-        s.b_n[18] = "clubman";
-        s.b_a[18] = "angry/wander";
-        s.b[23] = 106;
-        s.b_n[23] = "wizened dwarf";
+        this.placeCharacter(16, 10, "clubman");
+        this.placeCharacter(17, 4, "clubman");
+        this.placeCharacter(18, 5, "clubman");
+        this.placeCharacter(23, 106, "wizened dwarf", true);
         if (s.b_n[24] != "x") {
-            s.b_n[24] = "Spindle Giant";
-            s.b[24] = 119;
-            s.b_a[24] = "evil";
-            if (Math.floor(Math.random() * 9) == 0) {
-                s.b_a[24] = "evil/areaw";
-            }
+            this.placeCharacter(24, 119, "Spindle Giant");
         }
-        s.b[25] = 116;
-        s.b_n[25] = "bearded dwarf";
-        if (s.b_a[26] == "") {
-            s.b_a[26] = "evil";
-        }
-        s.b[26] = 109;
-        s.b_n[26] = "bearded dwarf";
-        if (s.b_a[27] == "") {
-            s.b_a[27] = "evil";
-        }
-        s.b[27] = 111;
-        s.b_n[27] = "bearded dwarf";
-        if (s.b_a[28] == "") {
-            s.b_a[28] = "evil";
-        }
-        s.b[28] = 115;
-        s.b_n[28] = "bearded dwarf";
-        s.b[29] = 114;
-        s.b_n[29] = "deer";
-        s.b_a[29] = "areaw/flee";
-        s.b[30] = 115;
-        s.b_n[30] = "ferret";
-        s.b_a[30] = "areaw";
+        this.placeCharacter(25, 116, "bearded dwarf", true);
+        this.placeCharacter(26, 109, "bearded dwarf", true);
+        this.placeCharacter(27, 111, "bearded dwarf", true);
+        this.placeCharacter(28, 115, "bearded dwarf", true);
+        this.placeCharacter(29, 114, "deer");
+        this.placeCharacter(30, 115, "ferret");
         for (v_a = 31; v_a <= 32; v_a += 1) {
-            s.b[v_a] = 107 + Math.floor(Math.random() * 12);
-            s.b_n[v_a] = "cobra";
-            s.b_a[v_a] = "evil";
+            this.placeCharacter(v_a, 107 + Math.floor(Math.random() * 12), "cobra");
         }
-        s.b[33] = 338;
-        s.b_n[33] = "street sweeper";
-        s.b_a[33] = "wander";
-        s.b[34] = 485;
-        s.b_n[34] = "bookkeeper";
-        s.b[35] = 21;
-        s.b_n[35] = "old man";
-        s.b_a[35] = "";
-        if (Math.floor(Math.random() * 5) == 0) {
-            s.b_a[35] = "wander";
-        }
-        s.b[36] = 16;
-        s.b_n[36] = "seamstress";
-        s.b_a[36] = "";
+        this.placeCharacter(33, 338, "street sweeper");
+        this.placeCharacter(34, 485, "bookkeeper", true);
+        this.placeCharacter(35, 21, "old man");
+        this.placeCharacter(36, 16, "seamstress");
         if (Math.floor(Math.random() * 4) == 1) {
-            s.b[37] = 260;
-            s.b_n[37] = "ruffian";
-            s.b_a[37] = "evil/wander";
+            this.placeCharacter(37, 260, "ruffian");
         }
         if (Math.floor(Math.random() * 4) == 1) {
-            s.b[38] = 266;
-            s.b_n[38] = "ruffian";
-            s.b_a[38] = "evil/wander";
+            this.placeCharacter(38, 266, "ruffian");
         }
-        s.b[39] = 3;
-        if (s.b_n[39] == "") {
-            s.b_n[39] = "peasant man";
-        }
-        s.b_a[39] = "wander";
-        s.b[40] = 6;
-        s.b_n[40] = "peasant woman";
-        s.b_a[40] = "wander";
-        s.b[41] = 9;
-        s.b_n[41] = "peasant woman";
-        s.b_a[41] = "wander";
-        s.b[42] = 12;
-        s.b_n[42] = "peasant child";
-        s.b_a[42] = "wander";
-        s.b[43] = 85;
-        s.b_n[43] = "spritzer";
-        s.b_a[43] = "spritzer clan";
-        s.b[44] = 86;
-        s.b_n[44] = "spritzer";
-        s.b_a[44] = "spritzer clan";
-        s.b[45] = 86;
-        s.b_n[45] = "baby spritzer";
-        s.b_a[45] = "spritzer clan";
-        s.b[46] = 87;
-        s.b_n[46] = "baby spritzer";
-        s.b_a[46] = "spritzer clan";
-        s.b[47] = 87;
-        s.b_n[47] = "baby spritzer";
-        s.b_a[47] = "spritzer clan";
-        s.b[48] = 123;
-        s.b_n[48] = "bow maker";
-        s.b_a[48] = "";
-        s.b[49] = 122;
-        s.b_n[49] = "Harlan";
-        s.b_a[49] = "";
-        s.b[50] = 126;
-        s.b_n[50] = "beggar";
-        s.b_a[50] = "";
-        s.b[51] = 1;
-        s.b_n[51] = "peasant man";
-        s.b_a[51] = "wander";
-        s.b[52] = 29;
-        s.b_n[52] = "blacksmith";
-        s.b_a[52] = "";
-        s.b[53] = 27;
-        s.b_n[53] = "grocer";
-        s.b_a[53] = "";
-        s.b[54] = 28;
-        s.b_n[54] = "cashier";
-        s.b_a[54] = "";
-        s.b[55] = 26;
-        s.b_n[55] = "Mr. Higgins";
-        s.b_a[55] = "";
-        for (v_a = 56; v_a <= 60; v_a += 1) {
-            s.b_n[v_a] = "villager man";
-            s.b_a[v_a] = "";
-        }
-        for (v_a = 61; v_a <= 65; v_a += 1) {
-            s.b_n[v_a] = "villager woman";
-            s.b_a[v_a] = "";
-        }
-        s.b[56] = 138;
-        s.b[57] = 200;
-        s.b[58] = 203;
-        s.b[59] = 167;
-        s.b[60] = 272;
-        s.b[61] = 270;
-        s.b[62] = 200;
-        s.b[63] = 138;
-        s.b[64] = 198;
-        s.b[65] = 140;
-        s.b[66] = 141;
-        s.b_n[66] = "plains warrior";
-        s.b_a[66] = "";
+        this.placeCharacter(39, 3, s.b_n[39] || "peasant man");
+        this.placeCharacter(40, 6, "peasant woman");
+        this.placeCharacter(41, 9, "peasant woman");
+        this.placeCharacter(42, 12, "peasant child");
+        this.placeCharacter(43, 85, "spritzer");
+        this.placeCharacter(44, 86, "spritzer");
+        this.placeCharacter(45, 86, "baby spritzer");
+        this.placeCharacter(46, 87, "baby spritzer");
+        this.placeCharacter(47, 87, "baby spritzer");
+        this.placeCharacter(48, 123, "bow maker");
+        this.placeCharacter(49, 122, "Harlan");
+        this.placeCharacter(50, 126, "beggar");
+        this.placeCharacter(51, 1, "peasant man");
+        this.placeCharacter(52, 29, "blacksmith");
+        this.placeCharacter(53, 27, "grocer");
+        this.placeCharacter(54, 28, "cashier");
+        this.placeCharacter(55, 26, "Mr. Higgins");
+        [138, 200, 203, 167, 272].forEach((room, i) => this.placeCharacter(56 + i, room, "villager man"));
+        [270, 200, 138, 198, 140].forEach((room, i) => this.placeCharacter(61 + i, room, "villager woman"));
+        this.placeCharacter(66, 141, "plains warrior");
         if (s.b_n[113] == "x") {
-            s.b[67] = 138;
-            s.b_n[67] = "plains chief";
-            s.b_a[67] = "";
+            this.placeCharacter(67, 138, "plains chief");
         }
-        s.b[68] = 47;
-        s.b_n[68] = "guard conscript";
-        s.b[69] = 80;
-        s.b_n[69] = "guard conscript";
-        s.b[70] = 135;
-        s.b_n[70] = "guard conscript";
-        s.b[71] = 124;
-        s.b_n[71] = "guard conscript";
-        s.b[73] = 1;
-        s.b_n[73] = "watchman";
+        this.placeCharacter(68, 47, "guard conscript", true);
+        this.placeCharacter(69, 80, "guard conscript", true);
+        this.placeCharacter(70, 135, "guard conscript", true);
+        this.placeCharacter(71, 124, "guard conscript", true);
+        this.placeCharacter(73, 1, "watchman");
         for (v_a = 76; v_a <= 78; v_a += 1) {
-            s.b[v_a] = Math.floor(Math.random() * 16) + 170;
-            s.b_n[v_a] = "dune dog";
-            s.b_a[v_a] = "wander";
+            this.placeCharacter(v_a, Math.floor(Math.random() * 16) + 170, "dune dog");
         }
-        s.b[79] = 322;
-        s.b_n[79] = "cave troll";
-        s.b_a[79] = "evil/wander";
-        s.b[80] = 328;
-        s.b_n[80] = "cave troll";
-        s.b_a[80] = "evil/wander";
-        s.b[81] = 34;
-        s.b_n[81] = "Tiptree";
-        s.b_a[81] = "nice";
-        s.b[82] = 31;
-        s.b_n[82] = "Archibald";
-        s.b_a[82] = "nutso";
-        s.b[83] = 30;
-        s.b_n[83] = "Rex the Fighter";
-        s.b_a[83] = "hard core badass";
-        s.b[84] = 297;
-        s.b_n[84] = "fungosaur";
-        s.b_a[84] = "evil";
-        s.b[85] = 294;
-        s.b_n[85] = "marmot";
-        s.b_a[85] = "areaw";
-        s.b[86] = 299;
-        s.b_n[86] = "marmot";
-        s.b_a[86] = "areaw";
-        s.b[87] = 300;
-        s.b_n[87] = "marmot";
-        s.b_a[87] = "areaw";
-        s.b[88] = 300;
-        if (Math.floor(Math.random() * 2) == 1) {
-            s.b_n[88] = "jespridge tail";
-        } else {
-            s.b_n[88] = "jespridge head";
-        }
+        this.placeCharacter(79, 322, "cave troll");
+        this.placeCharacter(80, 328, "cave troll");
+        this.placeCharacter(81, 34, "Tiptree");
+        this.placeCharacter(82, 31, "Archibald");
+        this.placeCharacter(83, 30, "Rex the Fighter");
+        this.placeCharacter(84, 297, "fungosaur");
+        this.placeCharacter(85, 294, "marmot");
+        this.placeCharacter(86, 299, "marmot");
+        this.placeCharacter(87, 300, "marmot");
+        this.placeCharacter(88, 300, Math.random() < 0.5 ? "jespridge head" : "jespridge tail");
         s.b_t[88] = 0;
-        s.b_a[88] = "evil";
         for (v_a = 89; v_a <= 93; v_a += 1) {
-            s.b[v_a] = 411 + Math.floor(Math.random() * 33);
-            s.b_n[v_a] = "dust viper";
-            s.b_a[v_a] = "evil/areaw";
+            this.placeCharacter(v_a, 411 + Math.floor(Math.random() * 33), "dust viper");
         }
         for (v_a = 94; v_a <= 98; v_a += 1) {
-            s.b[v_a] = 411 + Math.floor(Math.random() * 33);
-            s.b_n[v_a] = "scorpion";
-            s.b_a[v_a] = "evil/hide";
+            this.placeCharacter(v_a, 411 + Math.floor(Math.random() * 33), "scorpion");
         }
         if (!s.flags[28] && s.b_n[99] !== "x") {
-            s.b[99] = 538;
-            s.b_n[99] = "gatekeeper";
-            s.b_a[99] = "evil";
+            this.placeCharacter(99, 538, "gatekeeper");
         }
         if (s.b_n[101] != "x") {
-            s.b[101] = 132;
-            s.b_n[101] = "vagabond";
-            s.b_a[101] = "evil";
+            this.placeCharacter(101, 132, "vagabond");
         }
         if (s.b_n[102] != "x") {
-            s.b[102] = 134;
-            s.b_n[102] = "vagabond";
-            s.b_a[102] = "evil";
+            this.placeCharacter(102, 134, "vagabond");
         }
         if (s.b_n[103] != "x") {
-            s.b[103] = 129;
-            s.b_n[103] = "vagabond";
-            s.b_a[103] = "evil";
+            this.placeCharacter(103, 129, "vagabond");
         }
         if (s.b_n[104] != "x") {
-            s.b[104] = 131;
-            s.b_n[104] = "vagabond";
-            s.b_a[104] = "evil";
+            this.placeCharacter(104, 131, "vagabond");
         }
         if (s.b_n[105] != "x") {
-            s.b[105] = 133;
-            s.b_n[105] = "vagabond";
-            s.b_a[105] = "evil";
+            this.placeCharacter(105, 133, "vagabond");
         }
         if ((s.b_n[106] == "x" || s.b_n[106] == "") && s.b_t[106] < 4) {
             s.b_t[106] = val(s.b_t[106]) + 1;
-            s.b[106] = 148;
-            s.b_n[106] = "swamp thing";
-            s.b_a[106] = "evil";
+            this.placeCharacter(106, 148, "swamp thing");
         }
         if ((s.b_n[107] == "x" || s.b_n[107] == "") && s.b_t[106] < 7) {
             s.b_t[107] = s.b_t[107] + 1;
-            s.b[107] = 159;
-            s.b_n[107] = "bog lurker";
-            s.b_a[107] = "evil";
+            this.placeCharacter(107, 159, "bog lurker");
         }
         for (v_a = 108; v_a <= 110; v_a += 1) {
             if (s.b_n[v_a] == "x" || s.b_n[v_a] == "") {
                 if (Math.floor(Math.random() * s.b_t[v_a]) == 0) {
                     s.b_t[v_a] = s.b_t[v_a] + 1;
-                    s.b[v_a] = 158;
-                    s.b_n[v_a] = "swampfish";
-                    s.b_a[v_a] = "evil/wander";
+                    this.placeCharacter(v_a, 158, "swampfish");
                 }
             }
         }
         if (Math.floor(Math.random() * 7) == 0) {
-            s.b[111] = 164;
-            s.b_n[111] = "doppleganger";
-            s.b_a[111] = "evil";
+            this.placeCharacter(111, 164, "doppleganger");
         }
         if (Math.floor(Math.random() * 7) == 0) {
-            s.b[112] = 157;
-            s.b_n[112] = "doppleganger";
-            s.b_a[112] = "evil";
+            this.placeCharacter(112, 157, "doppleganger");
         }
-        s.b[122] = 301;
-        s.b_n[122] = "farmhand";
-        s.b_a[122] = "";
-        s.b[124] = 291;
-        s.b_n[124] = "Guard";
-        s.b_a[124] = "Ruehont";
-        s.b[126] = 408;
-        s.b_n[126] = "forest custodian";
-        s.b_a[126] = "";
-        s.b[127] = Math.floor(Math.random() * 36) + 358;
-        s.b_n[127] = "ferret";
-        s.b_a[127] = "areaw";
-        s.b[128] = Math.floor(Math.random() * 36) + 358;
-        s.b_n[128] = "ferret";
-        s.b_a[128] = "areaw";
-        s.b[129] = Math.floor(Math.random() * 36) + 358;
-        s.b_n[129] = "wolf";
-        s.b_a[129] = "areaw";
-        s.b[130] = Math.floor(Math.random() * 36) + 358;
-        s.b_n[130] = "wolf";
-        s.b_a[130] = "areaw";
+        this.placeCharacter(122, 301, "farmhand");
+        this.placeCharacter(124, 291, "Guard");
+        this.placeCharacter(126, 408, "forest custodian");
+        this.placeCharacter(127, Math.floor(Math.random() * 36) + 358, "ferret");
+        this.placeCharacter(128, Math.floor(Math.random() * 36) + 358, "ferret");
+        this.placeCharacter(129, Math.floor(Math.random() * 36) + 358, "wolf");
+        this.placeCharacter(130, Math.floor(Math.random() * 36) + 358, "wolf");
         for (v_a = 131; v_a <= 134; v_a += 1) {
-            s.b[v_a] = Math.floor(Math.random() * 36) + 358;
-            s.b_n[v_a] = "viper";
-            s.b_a[v_a] = "evil";
+            this.placeCharacter(v_a, Math.floor(Math.random() * 36) + 358, "viper");
         }
-        s.b[135] = Math.floor(Math.random() * 36) + 358;
-        s.b_n[135] = "villager man";
-        s.b_a[135] = "areaw";
-        s.b[136] = Math.floor(Math.random() * 36) + 358;
-        s.b_n[136] = "fugitive thief";
-        s.b_a[136] = "areaw/flee";
+        this.placeCharacter(135, Math.floor(Math.random() * 36) + 358, "villager man");
+        this.placeCharacter(136, Math.floor(Math.random() * 36) + 358, "fugitive thief");
         for (v_a = 137; v_a <= 139; v_a += 1) {
-            s.b[v_a] = Math.floor(Math.random() * 36) + 358;
-            s.b_n[v_a] = "deer";
-            s.b_a[v_a] = "areaw/flee";
+            this.placeCharacter(v_a, Math.floor(Math.random() * 36) + 358, "deer");
         }
         for (v_a = 140; v_a <= 142; v_a += 1) {
-            s.b[v_a] = Math.floor(Math.random() * 36) + 358;
-            s.b_n[v_a] = "cougar";
-            s.b_a[v_a] = "areaw/attack<50";
+            this.placeCharacter(v_a, Math.floor(Math.random() * 36) + 358, "cougar");
         }
-        s.b[143] = 162;
-        s.b_n[143] = "wisp";
-        s.b_a[143] = "evil";
+        this.placeCharacter(143, 162, "wisp");
         for (v_a = 146; v_a <= 148; v_a += 1) {
-            s.b[v_a] = Math.floor(Math.random() * 12) + 461;
-            s.b_n[v_a] = "scrub turkey";
-            s.b_a[v_a] = "areaw";
+            this.placeCharacter(v_a, Math.floor(Math.random() * 12) + 461, "scrub turkey");
         }
         for (v_a = 149; v_a <= 151; v_a += 1) {
-            s.b[v_a] = Math.floor(Math.random() * 12) + 461;
-            s.b_n[v_a] = "asp";
-            s.b_a[v_a] = "evil";
+            this.placeCharacter(v_a, Math.floor(Math.random() * 12) + 461, "asp");
         }
-        s.b[152] = 231;
-        s.b_n[152] = "sawgrass loon";
-        s.b_a[152] = "evil";
-        s.b[153] = 234;
-        s.b_n[153] = "hamarant";
-        s.b_a[153] = "evil";
-        s.b[154] = 241;
-        s.b_n[154] = "fuzzmonger swarm";
-        s.b_a[154] = "evil";
-        s.b[155] = 243;
-        s.b_n[155] = "pennywhistle imp";
-        s.b_a[155] = "evil";
-        s.b[156] = 560;
+        this.placeCharacter(152, 231, "sawgrass loon");
+        this.placeCharacter(153, 234, "hamarant");
+        this.placeCharacter(154, 241, "fuzzmonger swarm");
+        this.placeCharacter(155, 243, "pennywhistle imp");
+        this.placeCharacter(156, 560, Math.random() < 0.5 ? "jespridge head" : "jespridge tail");
+        this.placeCharacter(157, 569, "deer");
+        this.placeCharacter(158, 66, "deer");
         if (Math.floor(Math.random() * 2) == 1) {
-            s.b_n[156] = "jespridge tail";
+            this.placeCharacter(159, 561, "wild goat");
         } else {
-            s.b_n[156] = "jespridge head";
-        }
-        s.b_a[156] = "evil/areaw";
-        s.b[157] = 569;
-        s.b_n[157] = "deer";
-        s.b_a[157] = "areaw/flee";
-        s.b[158] = 66;
-        s.b_n[158] = "deer";
-        s.b_a[158] = "areaw/flee";
-        if (Math.floor(Math.random() * 2) == 1) {
-            s.b[159] = 561;
-            s.b_n[159] = "wild goat";
-            s.b_a[159] = "areaw/attack<80";
-        } else {
-            s.b[159] = 564;
-            s.b_n[159] = "rattlesnake";
-            s.b_a[159] = "evil";
+            this.placeCharacter(159, 564, "rattlesnake");
         }
     }
 
     // A3.BAS line 973
-    BadStats(): void {
+    async BadStats(): Promise<void> {
         const s = this.state;
         s.sb_gend = "He";
         s.sb_spell = "";
@@ -1008,792 +759,14 @@ export class A3 extends GameState {
         s.sb_acmd = 0;
         s.sb_co = 0;
         s.sb_ag = 0;
-        const choice991 = lower(s.sb_n);
-        if (choice991 === "clubman") {
-            s.sb_dam = 8;
-            s.sb_mhp = 20;
-            s.sb_ag = 2;
-            s.sb_co = 2;
-            s.sb_wn = "club";
-            s.sb_wntype = "Club";
-        } else if (choice991 === "ruffian") {
-            s.sb_dam = 12;
-            s.sb_mhp = 35;
-            s.sb_ag = 3;
-            s.sb_co = 3;
-            s.sb_wn = "club";
-            s.sb_wntype = "Club";
-        } else if (choice991 === "bog lurker") {
-            s.sb_dam = 2;
-            s.sb_pdam = 31;
-            s.sb_mdam = 4;
-            s.sb_mhp = 100;
-            s.sb_ac = 4;
-            s.sb_acpd = 5;
-            s.sb_acmd = 1;
-            s.sb_ag = 4;
-            s.sb_co = 6;
-            s.sb_wn = "gnashing teeth";
-            s.sb_wntype = "teeth";
-        } else if (choice991 === "stone ogre") {
-            s.sb_dam = 26;
-            s.sb_pdam = 4;
-            s.sb_mhp = 76;
-            s.sb_ag = 1;
-            s.sb_co = 3;
-            s.sb_wn = "spiked club";
-            s.sb_wntype = "Club";
-        } else if (choice991 === "ogre king") {
-            s.sb_dam = 16;
-            s.sb_pdam = 45;
-            s.sb_mdam = 10;
-            s.sb_mhp = 350;
-            s.sb_ac = 4;
-            s.sb_acpd = 5;
-            s.sb_acmd = 10;
-            s.sb_ag = 1;
-            s.sb_co = 6;
-            s.sb_wn = "gleaming sword";
-            s.sb_wntype = "Sword";
-            this.say("You have slaughtered my people.  Now die!");
-        } else if (choice991 === "swamp thing") {
-            s.sb_dam = 40;
-            s.sb_mhp = 123;
-            s.sb_ac = 9;
-            s.sb_acmd = 13;
-            s.sb_ag = 4;
-            s.sb_co = 6;
-            s.sb_wn = "fingers";
-            s.sb_wntype = "Club";
-        } else if (choice991 === "adder") {
-            s.sb_pdam = 10;
-            s.sb_mhp = 12;
-            s.sb_ac = 1;
-            s.sb_acpd = 2;
-            s.sb_ag = 7;
-            s.sb_co = 10;
-            s.sb_wn = "fangs";
-            s.sb_wntype = "spear";
-            s.sb_spell = "poison";
-            s.sb_maglev = 2;
-        } else if (choice991 === "sand golem") {
-            s.sb_dam = 64;
-            s.sb_mhp = 340;
-            s.sb_ag = 3;
-            s.sb_co = 8;
-            s.sb_wn = "club";
-            s.sb_wntype = "Club";
-        } else if (choice991 === "troll" || choice991 === "cave troll") {
-            s.sb_dam = 40;
-            s.sb_mhp = 160;
-            s.sb_ac = 30;
-            s.sb_acpd = 15;
-            s.sb_ag = 2;
-            s.sb_co = 6;
-            s.sb_wn = "spiked club";
-            s.sb_wntype = "Club";
-        } else if (choice991 === "nomad swordsman") {
-            s.sb_dam = 5;
-            s.sb_pdam = 30;
-            s.sb_mhp = 60;
-            s.sb_ac = 10;
-            s.sb_acpd = 30;
-            s.sb_ag = 6;
-            s.sb_co = 15;
-            s.sb_wn = "scimitar";
-            s.sb_wntype = "Sword";
-        } else if (choice991 === "cobra") {
-            s.sb_pdam = 22;
-            s.sb_mhp = 15;
-            s.sb_ac = 2;
-            s.sb_acpd = 6;
-            s.sb_ag = 5;
-            s.sb_co = 12;
-            s.sb_wn = "dripping fangs";
-            s.sb_wntype = "spear";
-            s.sb_spell = "poison";
-            s.sb_maglev = 2;
-        } else if (choice991 === "police chief") {
-            s.sb_dam = 10;
-            s.sb_pdam = 19;
-            s.sb_mhp = 100;
-            s.sb_ac = 10;
-            s.sb_acpd = 12;
-            s.sb_ag = 5;
-            s.sb_co = 8;
-            s.sb_wn = "broadsword";
-            s.sb_wntype = "Sword";
-        } else if (choice991 === "guard conscript") {
-            s.sb_dam = 7;
-            s.sb_pdam = 15;
-            s.sb_mhp = 50;
-            s.sb_ac = 6;
-            s.sb_acpd = 10;
-            s.sb_ag = 4;
-            s.sb_co = 4;
-            s.sb_wn = "shortsword";
-            s.sb_wntype = "Sword";
-            this.say("guard conscript - die, traitor!");
-        } else if (choice991 === "fine gentleman") {
-            s.sb_pdam = 14;
-            s.sb_mhp = 103;
-            s.sb_ac = 1;
-            s.sb_acpd = 8;
-            s.sb_ag = 5;
-            s.sb_co = 10;
-            s.sb_wn = "rapier";
-            s.sb_wntype = "Spear";
-            this.ink(5);
-            if (s.b_a[s.sb_bc] == "wander") {
-                this.say("A duel?  How quaint!");
-            } else if (s.b_a[s.sb_bc] == "angry") {
-                this.say("I'll finish you yet, knave!");
-            } else {
-                this.say("Not on your life, ruffian!");
-                s.sb_mhp = 0;
-            }
-            this.ink(0);
-        } else if (choice991 === "wraith") {
-            s.sb_mdam = 40;
-            s.sb_mhp = 500;
-            s.sb_ac = 100;
-            s.sb_acpd = 500;
-            s.sb_ag = 8;
-            s.sb_co = 12;
-            s.sb_wn = "scalding breath";
-            s.sb_wntype = "Fire";
-        } else if (choice991 === "bearded dwarf") {
-            s.sb_dam = 20;
-            s.sb_mdam = 20;
-            s.sb_mhp = 120;
-            s.sb_ac = 20;
-            s.sb_acpd = 10;
-            s.sb_ag = 2;
-            s.sb_co = 8;
-            s.sb_wn = "dwarven staff";
-            s.sb_wntype = "Club";
-            if (s.b_a[s.sb_bc] == "reformed") {
-                this.say("Now way.  You're not dragging me into THAT again.");
-                s.sb_mhp = 0;
-            }
-        } else if (choice991 === "spindle giant") {
-            s.sb_pdam = 100;
-            s.sb_mhp = 210;
-            s.sb_acpd = 60;
-            s.sb_acmd = 60;
-            s.sb_ag = 18;
-            if (s.invisible > 0) {
-                s.sb_ag = 6;
-            }
-            s.sb_co = 12;
-            s.sb_wn = "needle arms";
-            s.sb_wntype = "Sword";
-        } else if (choice991 === "governor foot") {
-            s.sb_pdam = 30;
-            s.sb_mhp = 150;
-            s.sb_ac = 30;
-            s.sb_acpd = 30;
-            s.sb_ag = 0;
-            s.sb_co = 12;
-            s.sb_wn = "monogrammed pen";
-            s.sb_wntype = "Spear";
-            if (s.flags[3] == -1) {
-                this.say("You can't attack a man on his death bed!");
-                s.sb_mhp = 0;
-            }
-        } else if (choice991 === "spritzer") {
-            s.sb_n = "Spritzer";
-            s.sb_mdam = 10;
-            s.sb_mhp = 160;
-            s.sb_ag = 9;
-            s.sb_co = 10000;
-            s.sb_wn = "Spritzer Power";
-            s.sb_wntype = "electric";
-            s.sb_spell = "sleep";
-            s.sb_min = 1;
-            s.sb_max = 2;
-            s.sb_maglev = 100;
-        } else if (choice991 === "baby spritzer") {
-            s.sb_n = "potent baby spritzer";
-            s.sb_mhp = 25;
-            s.sb_dam = 8;
-            s.sb_pdam = 2;
-            s.sb_ac = 1;
-            s.sb_ag = 0;
-            s.sb_co = 1;
-            s.sb_wn = "spritzer power";
-            s.sb_wntype = "Club";
-            s.sb_spell = "sleep";
-            s.sb_min = 1;
-            s.sb_max = 4;
-            s.sb_maglev = 45;
-        } else if (choice991 === "feral dog") {
-            s.sb_n = "snarling dog";
-            s.sb_mhp = 50;
-            s.sb_dam = 4;
-            s.sb_pdam = 9;
-            s.sb_ac = 15;
-            s.sb_co = 4;
-            s.sb_ag = 4;
-            s.sb_wn = "ripping jaws";
-            s.sb_wntype = "teeth";
-        } else if (choice991 === "vagabond") {
-            s.sb_n = "cloaked vagabond";
-            s.sb_mhp = 120;
-            s.sb_pdam = 30;
-            s.sb_co = 4;
-            s.sb_ag = 8;
-            s.sb_wn = "dagger";
-            s.sb_wntype = "spear";
-        } else if (choice991 === "swampfish") {
-            s.sb_n = "writhing swampfish";
-            s.sb_mhp = 50;
-            s.sb_pdam = 70;
-            s.sb_co = 3;
-            s.sb_ag = 14;
-            s.sb_wn = "needle teeth";
-            s.sb_wntype = "sword";
-        } else if (choice991 === "barley moa") {
-            s.sb_n = "gold-feathered barley moa";
-            s.sb_mhp = 150;
-            s.sb_dam = 10;
-            s.sb_pdam = 20;
-            s.sb_co = 5;
-            s.sb_ag = 5;
-            s.sb_wn = "scythe-like beak";
-            s.sb_wntype = "sword";
-        } else if (choice991 === "plains chief") {
-            s.sb_n = "king of the plains";
-            s.sb_mhp = 200;
-            s.sb_dam = 40;
-            s.sb_co = 2;
-            s.sb_ag = 5;
-            s.sb_wn = "fist";
-            s.sb_wntype = "club";
-            if (s.flags[14] == 0) {
-                this.say("Not now, friend.  Speak to me if you want to arrange a combat.");
-                s.sb_mhp = 0;
-            }
-        } else if (choice991 === "river demon") {
-            s.sb_n = "river demon";
-            s.sb_mhp = 550;
-            s.sb_dam = 10;
-            s.sb_pdam = 50;
-            s.sb_mdam = 0;
-            s.sb_ac = 20;
-            s.sb_acpd = 20;
-            s.sb_acmd = 20;
-            s.sb_co = 9;
-            s.sb_ag = 6;
-            s.sb_wn = "trident";
-            s.sb_wntype = "spear";
-            s.sb_spell = "splash";
-            s.sb_maglev = 1;
-            s.sb_min = 1;
-            s.sb_max = 3;
-        } else if (choice991 === "wolf") {
-            s.sb_n = "snarling wolf";
-            s.sb_mhp = 100;
-            s.sb_dam = 7;
-            s.sb_pdam = 8;
-            s.sb_co = 9;
-            s.sb_ag = 7;
-            s.sb_wn = "teeth";
-            s.sb_wntype = "teeth";
-        } else if (choice991 === "wild boar") {
-            s.sb_n = "wild boar";
-            s.sb_mhp = 120;
-            s.sb_dam = 15;
-            s.sb_pdam = 6;
-            s.sb_ac = 15;
-            s.sb_co = 6;
-            s.sb_ag = 3;
-            s.sb_wn = "tusks";
-            s.sb_wntype = "spear";
-        } else if (choice991 === "crocodile") {
-            s.sb_n = "monster crocodile";
-            s.sb_mhp = 300;
-            s.sb_dam = 10;
-            s.sb_pdam = 26;
-            s.sb_ac = 30;
-            s.sb_acpd = 0;
-            s.sb_co = 4;
-            s.sb_ag = 0;
-            s.sb_wn = "crushing jaws";
-            s.sb_wntype = "teeth";
-        } else if (choice991 === "dune dog") {
-            s.sb_n = "skittish dune dog";
-            s.sb_mhp = 70;
-            s.sb_dam = 7;
-            s.sb_pdam = 30;
-            s.sb_ac = 5;
-            s.sb_acpd = 25;
-            s.sb_co = 3;
-            s.sb_ag = 6;
-            s.sb_wn = "long teeth";
-            s.sb_wntype = "teeth";
-            s.sb_spell = "flee";
-            s.sb_maglev = 0;
-            s.sb_min = 2;
-            s.sb_max = 5;
-        } else if (choice991 === "serpent") {
-            s.sb_n = "vile serpent";
-            s.sb_mhp = 500;
-            s.sb_dam = 30;
-            s.sb_pdam = 0;
-            s.sb_mdam = 0;
-            s.sb_ac = 20;
-            s.sb_acpd = 20;
-            s.sb_acmd = 50;
-            s.sb_co = 8;
-            s.sb_ag = 10;
-            s.sb_wn = "fangs";
-            s.sb_wntype = "spear";
-            s.sb_spell = "poison";
-            s.sb_maglev = 10;
-            s.sb_min = 1;
-            s.sb_max = 1;
-        } else if (choice991 === "potions dealer") {
-            this.ink(5);
-            if (s.b_a[125] == "") {
-                this.say("potions dealer - bad move, man!");
-            } else if (s.b_a[125] == "angry") {
-                this.say("potions dealer - time to die now, punk.");
-            }
-            this.say("--from your left and right, two armed thugs step from the bushes");
-            s.ohoh = -1;
-            s.b_n[125] = "armed thug";
-            s.b_a[125] = "angry";
-            s.sb_n = "armed thug";
-            s.sb_mhp = 300;
-            s.sb_dam = 60;
-            s.sb_pdam = 0;
-            s.sb_mdam = 0;
-            s.sb_ac = 0;
-            s.sb_acpd = 0;
-            s.sb_acmd = 0;
-            s.sb_co = 3;
-            s.sb_ag = 5;
-            s.sb_wn = "metal bar";
-            s.sb_wntype = "club";
-            s.sb_spell = "reincarnate";
-            s.sb_maglev = 1;
-            s.sb_min = 1;
-            s.sb_max = 1;
-        } else if (choice991 === "viper") {
-            s.sb_n = "spitting viper";
-            s.sb_mhp = 30;
-            s.sb_dam = 0;
-            s.sb_pdam = 11;
-            s.sb_mdam = 0;
-            s.sb_ac = 20;
-            s.sb_acpd = 5;
-            s.sb_acmd = 20;
-            s.sb_co = 7;
-            s.sb_ag = 8;
-            s.sb_wn = "fangs";
-            s.sb_wntype = "spear";
-            s.sb_spell = "poison";
-            s.sb_maglev = 3;
-        } else if (choice991 === "scorpion") {
-            s.sb_n = "scorpion";
-            s.sb_mhp = 5;
-            s.sb_dam = 0;
-            s.sb_pdam = 6;
-            s.sb_mdam = 0;
-            s.sb_ac = 0;
-            s.sb_acpd = 20;
-            s.sb_acmd = 20;
-            s.sb_co = 5;
-            s.sb_ag = 4;
-            s.sb_wn = "stinger";
-            s.sb_wntype = "spear";
-            s.sb_spell = "poison";
-            s.sb_maglev = 10;
-        } else if (choice991 === "cougar") {
-            s.sb_n = "cougar";
-            s.sb_mhp = 200;
-            s.sb_dam = 10;
-            s.sb_pdam = 25;
-            s.sb_mdam = 0;
-            s.sb_ac = 10;
-            s.sb_acpd = 10;
-            s.sb_acmd = 10;
-            s.sb_co = 9;
-            s.sb_ag = 6;
-            s.sb_wn = "claws";
-            s.sb_wntype = "sword";
-            s.sb_spell = "";
-            s.sb_maglev = 0;
-            s.sb_min = 1;
-            s.sb_max = 1;
-        } else if (choice991 === "ferret") {
-            s.sb_n = "ferret";
-            s.sb_mhp = 30;
-            s.sb_dam = 0;
-            s.sb_pdam = 14;
-            s.sb_mdam = 0;
-            s.sb_ac = 0;
-            s.sb_acpd = 0;
-            s.sb_acmd = 0;
-            s.sb_co = 5;
-            s.sb_ag = 10;
-            s.sb_wn = "sharp teeth";
-            s.sb_wntype = "teeth";
-            s.sb_spell = "flee";
-            s.sb_maglev = 0;
-            s.sb_min = 2;
-            s.sb_max = 3;
-        } else if (choice991 === "fugitive thief") {
-            s.sb_n = "desperate thief";
-            s.sb_mhp = 100;
-            s.sb_dam = 0;
-            s.sb_pdam = 50;
-            s.sb_mdam = 0;
-            s.sb_ac = 10;
-            s.sb_acpd = 30;
-            s.sb_acmd = 0;
-            s.sb_co = 9;
-            s.sb_ag = 10;
-            s.sb_wn = "dagger";
-            s.sb_wntype = "spear";
-            s.sb_spell = "leftattack";
-            s.sb_maglev = 1;
-            s.sb_min = 0;
-            s.sb_max = 1;
-        } else if (choice991 === "wisp") {
-            s.sb_n = "wisp";
-            s.sb_mhp = 100;
-            s.sb_dam = 0;
-            s.sb_pdam = 0;
-            s.sb_mdam = 1000;
-            s.sb_ac = 1000;
-            s.sb_acpd = 1000;
-            s.sb_acmd = 0;
-            s.sb_co = 10000;
-            s.sb_ag = 10;
-            s.sb_wn = "chilling shriek";
-            s.sb_wntype = "magic";
-            if (s.trance >= 2) {
-                s.sb_mdam = 1100 - (s.trance - 1) * 200;
-            }
-            if (s.flags[24] == -1) {
-                s.sb_mdam = 100;
-            }
-            if (s.flags[25] == -1 || s.trance == 7) {
-                s.sb_mdam = 20;
-            }
-            s.sb_ac = s.sb_mdam;
-            s.sb_acpd = s.sb_mdam;
-            if (s.flags[21]) {
-                s.sb_mdam = 10;
-            }
-        } else if (choice991 === "sawgrass loon") {
-            s.sb_n = "sawgrass loon";
-            s.sb_mhp = 230;
-            s.sb_dam = 0;
-            s.sb_pdam = 40;
-            s.sb_mdam = 0;
-            s.sb_ac = 0;
-            s.sb_acpd = 0;
-            s.sb_acmd = 30;
-            s.sb_co = 3;
-            s.sb_ag = 10;
-            s.sb_wn = "talons";
-            s.sb_wntype = "spear";
-            s.sb_spell = "";
-            s.sb_maglev = 0;
-            s.sb_min = 1;
-            s.sb_max = 1;
-        } else if (choice991 === "hamarant") {
-            s.sb_n = "glowering hamarant";
-            s.sb_mhp = 500;
-            s.sb_dam = 36;
-            s.sb_pdam = 0;
-            s.sb_mdam = 1;
-            s.sb_ac = 44;
-            s.sb_acpd = 20;
-            s.sb_acmd = 0;
-            s.sb_co = 9;
-            s.sb_ag = 3;
-            s.sb_wn = "fist";
-            s.sb_wntype = "Club";
-            s.sb_spell = "leftattack";
-            s.sb_maglev = 1;
-            s.sb_min = 1;
-            s.sb_max = 1;
-        } else if (choice991 === "fuzzmonger swarm") {
-            s.sb_n = "fuzzmonger";
-            s.sb_mhp = 20;
-            s.sb_dam = 0;
-            s.sb_pdam = 0;
-            s.sb_mdam = 35;
-            s.sb_ac = 0;
-            s.sb_acpd = 0;
-            s.sb_acmd = 0;
-            s.sb_co = 90;
-            s.sb_ag = 10;
-            s.sb_wn = "static shock";
-            s.sb_wntype = "electric";
-            s.sb_spell = "reincarnate";
-            s.sb_maglev = Math.floor(9 + Math.random() * 3);
-            s.sb_min = 1;
-            s.sb_max = 1;
-        } else if (choice991 === "pennywhistle imp") {
-            s.sb_n = "shrieking imp";
-            s.sb_mhp = 45;
-            s.sb_dam = 0;
-            s.sb_pdam = 30;
-            s.sb_mdam = 0;
-            s.sb_ac = 1000;
-            s.sb_acpd = 0;
-            s.sb_acmd = 100;
-            s.sb_co = 7;
-            s.sb_ag = 20;
-            s.sb_wn = "barbed skewer";
-            s.sb_wntype = "spear";
-            s.sb_spell = "";
-            s.sb_maglev = 0;
-            s.sb_min = 1;
-            s.sb_max = 1;
-        } else if (choice991 === "deer") {
-            s.sb_n = "deer";
-            s.sb_mhp = 60;
-            s.sb_dam = 10;
-            s.sb_pdam = 5;
-            s.sb_mdam = 0;
-            s.sb_ac = 10;
-            s.sb_acpd = 0;
-            s.sb_acmd = 0;
-            s.sb_co = 5;
-            s.sb_ag = 9;
-            s.sb_wn = "antlers";
-            s.sb_wntype = "spear";
-            s.sb_spell = "flee";
-            s.sb_maglev = 0;
-            s.sb_min = 4;
-            s.sb_max = 5;
-        } else if (choice991 === "rex the fighter") {
-            this.say("So that's how you want it eh?  Let's go!");
-            s.sb_n = "Rex the Fighter";
-            s.sb_mhp = 1050;
-            s.sb_dam = 90;
-            s.sb_pdam = 5;
-            s.sb_mdam = 0;
-            s.sb_ac = 70;
-            s.sb_acpd = 55;
-            s.sb_acmd = 20;
-            s.sb_co = 7;
-            s.sb_ag = 3;
-            s.sb_wn = "fist";
-            s.sb_wntype = "club";
-            s.sb_spell = "leftattack";
-            s.sb_maglev = 1;
-            s.sb_min = 1;
-            s.sb_max = 3;
-        } else if (choice991 === "marmot") {
-            s.sb_n = "snarling marmot";
-            s.sb_mhp = 60;
-            s.sb_dam = 3;
-            s.sb_pdam = 15;
-            s.sb_mdam = 0;
-            s.sb_ac = 1;
-            s.sb_acpd = 4;
-            s.sb_acmd = 50;
-            s.sb_co = 6;
-            s.sb_ag = 7;
-            s.sb_wn = "teeth";
-            s.sb_wntype = "teeth";
-            s.sb_spell = "";
-            s.sb_maglev = 0;
-            s.sb_min = 0;
-            s.sb_max = 0;
-        } else if (choice991 === "jespridge tail") {
-            s.sb_n = "jespridge tail";
-            s.sb_mhp = 500;
-            s.sb_dam = 0;
-            s.sb_pdam = 100;
-            s.sb_mdam = 0;
-            s.sb_ac = 100;
-            s.sb_acpd = 0;
-            s.sb_acmd = 100;
-            s.sb_co = 10;
-            s.sb_ag = 9;
-            s.sb_wn = "razor tail";
-            s.sb_wntype = "sword";
-            s.sb_spell = "reincarnate";
-            if (s.b_t[s.sb_bc] == 0) {
-                s.sb_maglev = 1;
-            }
-            s.sb_min = 0;
-            s.sb_max = 0;
-        } else if (choice991 === "jespridge head") {
-            s.sb_n = "jespridge head";
-            s.sb_mhp = 400;
-            s.sb_dam = 0;
-            s.sb_pdam = 0;
-            s.sb_mdam = 100;
-            s.sb_ac = 0;
-            s.sb_acpd = 100;
-            s.sb_acmd = 50;
-            s.sb_co = 20;
-            s.sb_ag = 4;
-            s.sb_wn = "sparking eyes";
-            s.sb_wntype = "electric";
-            s.sb_spell = "reincarnate";
-            if (s.b_t[s.sb_bc] == 0) {
-                s.sb_maglev = 1;
-            }
-            s.sb_min = 0;
-            s.sb_max = 0;
-        } else if (choice991 === "fungosaur") {
-            s.sb_n = "fungosaur";
-            s.sb_mhp = 1000;
-            s.sb_dam = 60;
-            s.sb_pdam = 0;
-            s.sb_mdam = 0;
-            s.sb_ac = -10;
-            s.sb_acpd = 300;
-            s.sb_acmd = 100;
-            s.sb_co = 5;
-            s.sb_ag = 0;
-            s.sb_wn = "stumpish arm";
-            s.sb_wntype = "club";
-            s.sb_spell = "puff";
-            s.sb_maglev = 1;
-            s.sb_min = 0;
-            s.sb_max = 0;
-        } else if (choice991 === "dust viper") {
-            s.sb_n = "spitting viper";
-            s.sb_mhp = 40;
-            s.sb_dam = 0;
-            s.sb_pdam = 15;
-            s.sb_mdam = 0;
-            s.sb_ac = 20;
-            s.sb_acpd = 5;
-            s.sb_acmd = 40;
-            s.sb_co = 10;
-            s.sb_ag = 8;
-            s.sb_wn = "fangs";
-            s.sb_wntype = "spear";
-            s.sb_spell = "poison";
-            s.sb_maglev = 3;
-        } else if (choice991 === "asp") {
-            s.sb_pdam = 15;
-            s.sb_mhp = 16;
-            s.sb_ac = 1;
-            s.sb_acpd = 6;
-            s.sb_acmd = 25;
-            s.sb_ag = 8;
-            s.sb_co = 10;
-            s.sb_wn = "fangs";
-            s.sb_wntype = "spear";
-            s.sb_spell = "poison";
-            s.sb_maglev = 2;
-        } else if (choice991 === "scrub turkey") {
-            s.sb_n = "gobbling turkey";
-            s.sb_mhp = 40;
-            s.sb_dam = 0;
-            s.sb_pdam = 9;
-            s.sb_mdam = 0;
-            s.sb_ac = 10;
-            s.sb_acpd = 0;
-            s.sb_acmd = 20;
-            s.sb_co = 3;
-            s.sb_ag = 5;
-            s.sb_wn = "spurs";
-            s.sb_wntype = "sword";
-        } else if (choice991 === "mirror beast") {
-            s.sb_n = "mirror beast";
-            s.sb_mhp = 50;
-            s.sb_dam = 8;
-            s.sb_pdam = 24;
-            s.sb_ac = 20;
-            s.sb_co = 3;
-            s.sb_ag = 2;
-            s.sb_wn = "claws";
-            s.sb_wntype = "Sword";
-        } else if (choice991 === "gatekeeper") {
-            s.sb_n = "hideous gatekeeper";
-            s.sb_mhp = 3000;
-            s.sb_dam = 5;
-            s.sb_pdam = 80;
-            s.sb_mdam = 13;
-            s.sb_ac = 50;
-            s.sb_acpd = 50;
-            s.sb_acmd = 400;
-            s.sb_co = 3;
-            s.sb_ag = 2;
-            s.sb_wn = "claws";
-            s.sb_wntype = "Sword";
-            s.sb_spell = "poison";
-            s.sb_maglev = 0.4;
-        } else if (choice991 === "doppleganger") {
-            s.sb_n = "Doppleganger";
-            s.sb_mhp = s.mhp + 50;
-            s.sb_dam = s.wd * s.attack;
-            s.sb_pdam = s.wpd * s.attack;
-            s.sb_mdam = s.wmd * s.maglev;
-            s.sb_ac = s.ac;
-            s.sb_acpd = s.acpd;
-            s.sb_acmd = s.acmd;
-            s.sb_co = s.coor;
-            s.sb_ag = s.agility;
-            s.sb_wn = s.wn;
-            s.sb_wntype = s.wntype;
-            s.sb_spell = "leftattack";
-            s.sb_maglev = s.offhand;
-            s.sb_min = 1;
-            s.sb_max = 1;
-            if (s.flags[24] == -1 || s.trance == 6) {
-                s.sb_mhp = s.mhp / 2 + 50;
-                s.sb_dam = (s.wd * s.attack) / 2 + 8;
-                s.sb_pdam = (s.wpd * s.attack) / 2 + 24;
-                s.sb_mdam = 0;
-                s.sb_wn = "claws";
-                s.sb_wntype = "Sword";
-            }
-        } else if (choice991 === "decapod") {
-            s.sb_n = "many-limbed decapod";
-            s.sb_mhp = 4000;
-            s.sb_dam = 28;
-            s.sb_pdam = 7;
-            s.sb_mdam = 13;
-            s.sb_ac = 30;
-            s.sb_acpd = 0;
-            s.sb_acmd = 0;
-            s.sb_co = 4;
-            s.sb_ag = 1;
-            s.sb_wn = "flailing arm";
-            s.sb_wntype = "club";
-            s.sb_spell = "leftattack";
-            s.sb_maglev = 1;
-            s.sb_min = 5;
-            s.sb_max = 9;
-        } else if (choice991 === "beatific monster") {
-            s.sb_gend = "She";
-            s.sb_n = "Beatific Monster";
-            s.sb_mhp = 10000;
-            s.sb_dam = 0;
-            s.sb_pdam = s.mhp + s.acpd / 2 + 100;
-            s.sb_mdam = 0;
-            s.sb_ac = 100;
-            s.sb_acpd = 100;
-            s.sb_acmd = 100;
-            s.sb_co = 1000;
-            s.sb_ag = 19;
-            s.sb_wn = "death scythe";
-            s.sb_wntype = "sword";
-            s.sb_spell = "hum";
-            s.sb_maglev = 150;
-            s.sb_min = 1;
-            s.sb_max = 4;
-            if (s.trance == 6 || s.flags[24] == -1) {
-                s.sb_pdam = 150;
-                s.sb_mhp = 2000;
-                s.sb_n = "living statue";
-                s.sb_spell = "";
-            }
+        const key = lower(s.sb_n);
+        const resident = this.scriptedCharacter(s.sb_bc);
+        // A mirror beast uses its own stats while the original slot retains its loot.
+        const npc = resident?.key === key ? resident :
+            (Object.hasOwn(this.characterTemplates, key) ? this.characterTemplates[key](this) : undefined);
+        if (npc) {
+            if (npc.armorReady) await npc.armorReady;
+            npc.prepareBattle();
         }
         s.sb_hp = s.sb_mhp;
         if (s.sb_gend == "He") {
@@ -1817,6 +790,7 @@ export class A3 extends GameState {
             this.LOADMAP("map1.map");
             this.LoadIOS();
             this.BadSetup();
+            await this.restoreCharacters();
         }
         await this.Look();
         if (s.mhp < 55) {
@@ -2257,7 +1231,8 @@ export class A3 extends GameState {
             this.Weapon(0);
             this.Armor();
             s.sb_bc = v_number;
-            this.BadStats();
+            s.sb_n = s.b_n[v_number];
+            await this.BadStats();
             if (s.ass == 1) {
                 this.ink(5);
                 this.say(
@@ -2341,8 +1316,9 @@ export class A3 extends GameState {
             }
         } else {
             this.say("Get your hands off me, you lunatic!");
-            s.sb_n = s.b_n[v_a];
-            this.BadStats();
+            s.sb_bc = v_number;
+            s.sb_n = s.b_n[v_number];
+            await this.BadStats();
             if (s.sb_mhp > 0) {
                 s.ohoh = -1;
                 await this.Fight(v_number);
@@ -2797,6 +1773,7 @@ export class A3 extends GameState {
         ) {
             s.obj[v_a].desc = "library book";
         } else if (
+            choice2562 === lower(storyTitle) ||
             choice2562 === "how to kill things" ||
             choice2562 === "potions of clout" ||
             choice2562 === "adilon's colorful history"
@@ -3382,7 +2359,7 @@ export class A3 extends GameState {
                 }
                 s.sb_bc = 0;
                 s.sb_n = "";
-                this.BadStats();
+                await this.BadStats();
                 s.sb_n = s.pet[v_peta].name;
                 s.b_n[0] = s.pet[v_peta].name;
                 s.b[0] = s.r;
@@ -3425,7 +2402,7 @@ export class A3 extends GameState {
                     s.sb_wntype = "Spear";
                     s.sb_spell = "poison";
                 } else if (choice3260 === "dust viper") {
-                    this.BadStats();
+                    await this.BadStats();
                 } else if (choice3260 === "seven-headed dog") {
                     s.sb_wn = "snapping jaws";
                     s.sb_wntype = "Teeth";
@@ -3476,63 +2453,43 @@ export class A3 extends GameState {
     }
 
     // A3.BAS line 3316
-    async Fight(v_a = 0): Promise<void> {
+    private async prepareOpponent(v_a: number) {
         const s = this.state;
-        let v_sb_pd = 0;
         let v_wh = 0;
-        let v_inputed = 0;
-        let v_tohit = 0;
-        let v_hitted = 0;
-        let v_auto = 0;
-        let v_dam = 0;
-        let v_pdam = 0;
-        let v_mdam = 0;
-        let v_tdam = 0;
-        let v_d = 0;
-        let v_ikey_str = "";
-        let v_cm_str = "";
-        let v_att = 0;
-        let v_hitgt = 0;
-        let v_dt = 0;
-        if (s.slumber < 0) {
-            s.slumber = 0;
-        }
         s.sb_n = s.b_n[v_a];
         s.sb_bc = v_a;
         s.sb_exp = 0;
         this.ink(8);
-        if (s.flags[25] == -1 || s.trance == 7) {
-            if (s.sb_n == "doppleganger") {
-                s.sb_n = "mirror beast";
-            }
-        }
-        if (s.b_n[v_a] == "wraith" || s.b_n[v_a] == "wisp" || s.b_n[v_a] == "beatific monster") {
+        const defender = this.scriptedCharacter(v_a);
+        s.sb_n = defender?.alternateForm?.() ?? s.sb_n;
+        if (defender?.dispelsInvisibility) {
             s.invisible = 0;
         }
         if ((s.owow || s.bowready) && s.bn == "") {
             s.owow = 0;
             s.bowready = 0;
             this.say("You don't have a bow.");
-            return;
+            return false;
         }
         if ((s.owow || s.bowready) && s.arrows == 0) {
             s.owow = 0;
             s.bowready = 0;
             this.say("You are out of arrows.");
-            return;
+            return false;
         }
         if (s.flags[14]) {
             s.owow = 0;
             s.bowready = 0;
         }
         if (s.sb_bc != 0) {
-            this.BadStats();
+            await this.BadStats();
+            await defender?.notifyAttack(this.player);
+        }
+        if (defender?.canEngage?.() === false) {
+            s.ohoh = 0;
+            return false;
         }
         if (s.blind != 0 && s.flags[14] == 0) {
-            if (s.sb_n == "Beatific Monster") {
-                s.ohoh = 0;
-                return;
-            }
             if (s.ohoh == -1) {
                 s.sb_n = "unseen attacker";
             }
@@ -3549,10 +2506,6 @@ export class A3 extends GameState {
                 s.sb_wn = "burning heat";
             }
         } else if (s.hilev > 40) {
-            if (s.sb_n == "Beatific Monster") {
-                s.sb_hp = s.sb_hp / 2;
-                v_sb_pd = v_sb_pd / 2;
-            }
             v_wh = Math.floor(Math.random() * 6);
             if (v_wh == 0) {
                 s.sb_n = "the bad guy";
@@ -3582,40 +2535,42 @@ export class A3 extends GameState {
         }
         if (s.sb_mhp == 0) {
             this.say("They don't want to fight.");
-            return;
+            return false;
         }
         if (this.InvOBJ("ring of strength") > 0) {
             if (s.bonusb < s.attack / 2) {
                 s.bonusb = s.attack / 2;
             }
         }
-        if (instr(s.b_a[s.sb_bc], "angry") == 0) {
-            s.b_a[s.sb_bc] = concat(s.b_a[s.sb_bc], "angry");
-        }
+        if (defender) defender.flags.angry = true;
         this.ink(0);
-        let phase: string = "attack";
+        return true;
+    }
+
+    private async combatAction(phase: string, flee?: (room: number, direction: string) => void) {
+        const npc = this.scriptedCharacter(this.state.sb_bc);
+        const s = this.state;
+        const blocking = phase === "intercept";
+        let hit = false;
+        let v_tohit = 0;
+        let v_hitted = 0;
+        let v_auto = 0;
+        let v_dam = 0;
+        let v_pdam = 0;
+        let v_mdam = 0;
+        let v_tdam = 0;
+        let v_d = 0;
+        let v_ikey_str = "";
+        let v_att = 0;
+        let v_hitgt = 0;
+        let v_dt = 0;
         battle: while (true) {
             this.guard();
             switch (phase) {
-                case "attack":
-                    if (s.owow || s.bowready) {
-                        await this.Shoot();
-                        if (s.sb_hp <= 0) {
-                            phase = "vic";
-                            continue battle;
-                        }
-                    }
-                    if (s.ohoh == -1) {
-                        phase = "opponent";
-                        continue battle;
-                    }
                 case "turn":
-                    v_inputed = 0;
                     v_tohit = s.sb_ag * Math.random();
                     v_hitted = s.coor * Math.random();
-                    if (s.sb_n == "snarling dog" && this.InvOBJ("chicken leg", s.r) > 0) {
-                        s.sb_ag = 0;
-                    }
+                    if (npc?.distracted()) s.sb_ag = 0;
                     v_hitted = v_hitted * (1 + s.trancebonus);
                     v_hitted = v_hitted * (1 - (Math.random() * s.hilev) / 120);
                     v_hitted = v_hitted * (1 - s.deplev / (s.msp / 2 + 50));
@@ -3627,6 +2582,7 @@ export class A3 extends GameState {
                         phase = "endturn";
                         continue battle;
                     }
+                    hit = true;
                     this.Weapon(0);
                     v_auto = Math.floor(Math.random() * s.wd * (s.attack + s.bonusb));
                     v_dam = Math.floor(Math.random() * (s.wd * (s.attack + s.bonusb) - v_auto)) + v_auto;
@@ -3659,9 +2615,7 @@ export class A3 extends GameState {
                         v_mdam = 0;
                     }
                     v_tdam = v_dam + v_pdam + v_mdam;
-                    if (s.sb_n == "cloaked vagabond" && s.wn == "rapier") {
-                        v_tdam = v_tdam * 2 + 12;
-                    }
+                    v_tdam = npc?.meleeDamage?.(v_tdam, s, false) ?? v_tdam;
                     v_d = (v_tdam / s.sb_mhp) * 100;
                     this.GetDoes(v_d, s.wntype);
                     if (v_tdam > s.sb_hp) {
@@ -3702,40 +2656,20 @@ export class A3 extends GameState {
                     await this.RunPlayerConditions();
                 case "vic":
                     if (s.owow == -1 && s.bn == "") {
-                        return;
+                        return hit;
                     }
                     if (s.sb_hp <= 0) {
-                        if (s.sb_n == "Beatific Monster") {
-                            s.sb_maglev = s.sb_maglev - 50;
-                            if (s.sb_maglev > 0) {
-                                this.ink(5);
-                                this.say("----------------------------------------");
-                                this.say("Beatific monster hums softly to herself.");
-                                s.sb_hp = s.sb_mhp;
-                                if (v_inputed) {
-                                    phase = "opponent";
-                                    continue battle;
-                                }
-                                phase = "userinput";
-                                continue battle;
-                            }
-                        }
+                        npc?.beforeDeath?.();
+                        if (s.sb_hp > 0) return hit;
                         this.say();
                         this.ink(14);
                         this.say("You defeat " + s.sb_n + "!");
                         await this.Badkill();
                         if (s.sb_spell == "reincarnate" && s.sb_maglev > 0) {
-                            const choice3521 = s.sb_n;
-                            if (choice3521 === "jespridge head" || choice3521 === "jespridge tail") {
-                                if (s.sb_n == "jespridge head") {
-                                    s.sb_n = "jespridge tail";
-                                    s.b_n[s.sb_bc] = "jespridge tail";
-                                } else {
-                                    s.sb_n = "jespridge head";
-                                    s.b_n[s.sb_bc] = "jespridge head";
-                                }
+                            if (npc?.nextForm) {
+                                s.sb_n = s.b_n[s.sb_bc] = npc.nextForm;
                                 s.b_t[s.sb_bc] = 1;
-                                this.BadStats();
+                                await this.BadStats();
                                 s.sb_maglev = 1;
                             }
                             s.sb_maglev = s.sb_maglev - 1;
@@ -3743,41 +2677,13 @@ export class A3 extends GameState {
                             s.sb_exp = 0;
                             s.ohoh = -1;
                             v_ikey_str = await this.GetKey();
-                            phase = "opponent";
-                            continue battle;
+                            return hit;
                         } else {
                             this.ink(0);
-                            return;
+                            return hit;
                         }
                     }
-                case "userinput":
-                    this.ink(0);
-                    this.say(")===|[>>>>>>>>>>>>>>>>>>");
-                    v_inputed = -1;
-                    v_cm_str = lower(await this.ask(""));
-                    if (v_cm_str == "") {
-                        phase = "opponent";
-                        continue battle;
-                    }
-                    if (instr(v_cm_str, " ") != 0) {
-                        s.n = right(v_cm_str, len(v_cm_str) - instr(v_cm_str, " "));
-                        s.v = left(v_cm_str, instr(v_cm_str, " ") - 1);
-                    } else {
-                        s.v = v_cm_str;
-                        s.n = "";
-                    }
-                    await this.Spells();
-                    if (v_cm_str == "xa") {
-                        phase = "userinput";
-                        continue battle;
-                    }
-                    if (s.r != s.b[s.sb_bc]) {
-                        return;
-                    }
-                    if (s.sb_hp <= 0) {
-                        phase = "vic";
-                        continue battle;
-                    }
+                    return hit;
                 case "opponent":
                     if (s.psn > 0 && s.sb_hp > 0) {
                         s.hp = s.hp - s.psn;
@@ -3800,33 +2706,11 @@ export class A3 extends GameState {
                             this.say("You can't see who, but someone attacks you.");
                         }
                         s.ohoh = 0;
-                        if (s.ass == 1 && s.sb_n == "Beatific Monster") {
-                            this.ink(5);
-                            this.say("Assistant -- You can't win...");
-                            this.ink(0);
-                        }
+                        npc?.ambush?.();
                     }
                     if (s.sb_spell == "leftattack" && v_att == 0) {
                         v_att = round(Math.random() * (s.sb_max - s.sb_min)) + s.sb_min + 1;
-                        if (s.sb_n == "Doppleganger") {
-                            s.sb_dam = s.wd * s.attack;
-                            s.sb_pdam = s.wpd * s.attack;
-                            s.sb_mdam = s.wmd * s.attack;
-                            s.sb_wn = s.wn;
-                            s.sb_wntype = s.wntype;
-                            if (s.flags[24] == -1 || s.trance == 6) {
-                                s.sb_dam = (s.wd * s.attack) / 2 + 8;
-                                s.sb_pdam = (s.wpd * s.attack) / 2 + 24;
-                                s.sb_mdam = 0;
-                                s.sb_wn = "claws";
-                                s.sb_wntype = "Sword";
-                            }
-                        } else if (s.sb_n == "desperate thief") {
-                            s.sb_dam = 0;
-                            s.sb_pdam = 50;
-                            s.sb_wn = "dagger";
-                            s.sb_wntype = "Spear";
-                        }
+                        npc?.mainHand?.();
                     }
                     if (s.flags[14] == 0) {
                         v_hitgt = Math.floor(Math.random() * (6 + s.maxpets));
@@ -3838,17 +2722,12 @@ export class A3 extends GameState {
                             }
                         }
                     }
-                    if (s.sb_n == "snarling dog" && this.InvOBJ("chicken leg", s.r) > 0) {
-                        if (Math.floor(Math.random() * 4) == 0) {
-                            this.ink(8);
-                            this.say("Snarling dog misses chicken bone!");
-                            phase = "endopponent";
-                            continue battle;
-                        }
-                        this.say("Snarling dog attacks chicken leg with teeth!");
+                    if (npc?.distracted()) {
+                        await npc.performFightMove();
                         phase = "endopponent";
                         continue battle;
                     }
+                case "intercept":
                     v_tohit = s.agility * Math.random();
                     v_tohit = v_tohit * (1 - s.deplev / (s.msp / 2 + 50));
                     v_hitted = Math.random() * s.sb_co;
@@ -3862,6 +2741,8 @@ export class A3 extends GameState {
                         phase = "endopponent";
                         continue battle;
                     }
+                    hit = true;
+                    if (blocking) this.say(s.sb_n + " blocks your way!");
                     v_auto = Math.floor(Math.random() * s.sb_dam);
                     v_dam = Math.floor(Math.random() * (s.sb_dam - v_auto)) + v_auto;
                     s.sb_exp = s.sb_exp + v_dam;
@@ -3908,42 +2789,293 @@ export class A3 extends GameState {
                         await this.Lose();
                     }
                 case "endopponent":
-                    this.OpponentSpells();
+                    if (blocking) return hit;
+                    if (npc && !npc.distracted()) {
+                        npc.flee = flee;
+                        try { await npc.performFightMove(); }
+                        finally { npc.flee = undefined; }
+                    } else if (!npc) this.OpponentSpells(flee);
                     if (s.hp <= 0) {
                         await this.Lose();
                     }
                     if (s.slumber != 0) {
-                        return;
+                        return hit;
                     }
                     v_att = v_att - 1;
                     if (v_att > 0) {
                         this.ink(5);
                         this.say(concat(s.sb_n, " attacks with " + s.sb_gend3 + " other hand."));
-                        if (s.sb_n == "Doppleganger") {
-                            s.sb_dam = s.w2d * s.attack * s.offhand;
-                            s.sb_pdam = s.w2pd * s.attack * s.offhand;
-                            s.sb_mdam = s.w2md * s.attack * s.offhand;
-                            s.sb_wn = s.w2n;
-                            s.sb_wntype = s.wntype2;
-                            if (s.flags[24] == -1 || s.trance == 6) {
-                                s.sb_dam = (s.wd * s.attack * s.offhand) / 2 + 8;
-                                s.sb_pdam = (s.wpd * s.attack * s.offhand) / 2 + 24;
-                                s.sb_mdam = 0;
-                                s.sb_wn = "claws";
-                                s.sb_wntype = "Sword";
-                            }
-                        } else if (s.sb_n == "desperate thief") {
-                            s.sb_dam = 20;
-                            s.sb_pdam = 0;
-                            s.sb_wn = "club";
-                            s.sb_wntype = "Club";
-                        }
+                        npc?.offHand?.();
                         this.ink(0);
                         await this.Pause(1);
                         phase = "opponent";
                         continue battle;
                     }
-                    phase = "turn";
+                    return hit;
+                default:
+                    throw new Error("Unknown combat action " + phase);
+            }
+        }
+    }
+
+    private exits() {
+        const s = this.state;
+        return [
+            {direction: "north", opposite: "south", room: s.no[s.r]},
+            {direction: "east", opposite: "west", room: s.ea[s.r]},
+            {direction: "south", opposite: "north", room: s.so[s.r]},
+            {direction: "west", opposite: "east", room: s.we[s.r]},
+        ];
+    }
+
+    private leaveRoom(slot: number, room: number, direction: string) {
+        const s = this.state;
+        s.b[slot] = room;
+        const position = this.exits().find(e => e.direction === direction)?.opposite ?? "center";
+        s.entrances[slot] = {room, position};
+        this.scriptedCharacter(slot);
+        this.say(s.b_n[slot] + " flees to the " + direction + ".");
+    }
+
+    private async encounterRoom(entering: boolean) {
+        this.syncPlayer();
+        for (const npc of this.characters) {
+            if (npc.room === this.state.r) await npc.encounter(this.player, entering);
+        }
+    }
+
+    async Fight(v_a = 0, assessed = false): Promise<void> {
+        const s = this.state;
+        if (s.slumber < 0) s.slumber = 0;
+        const origin = s.r;
+        const rules = this.movement;
+        // A3's damage and spell routines address the current opponent via sb_*.
+        // Swap just those fields when the scheduler changes the active opponent.
+        type Actor = A3Character;
+        const fields = Object.keys(s).filter(k => k.startsWith("sb_")) as (keyof BattleStats)[];
+        const snapshot = () => Object.fromEntries(fields.map(k => [k, s[k]])) as BattleStats;
+        this.syncPlayer();
+        const player = this.player.startBattle(s.playerPosition, snapshot());
+        const swing = this.scheduler.attackTimer();
+        player.reactionQueue.push(swing);
+        const enemies: Actor[] = [];
+        const ambush = !!s.ohoh;
+        if (v_a && !assessed) await this.encounterRoom(false);
+        const group = v_a ? this.characters.filter(npc =>
+            npc.slot !== v_a && npc.room === origin && npc.attacking) : [];
+        for (const slot of [v_a, ...group.map(npc => npc.slot)]) {
+            if (!await this.prepareOpponent(slot)) {
+                if (slot === v_a) return;
+                continue;
+            }
+            // Preparation can replace the potions dealer with his bodyguards.
+            const enemy = this.scriptedCharacter(slot) ?? new A3Character({ game: this, key: s.sb_n, max_hp: s.sb_mhp });
+            enemy.slot = slot;
+            const entrance = s.entrances[slot];
+            enemy.startBattle(entrance?.room === origin ? entrance.position : "center", snapshot());
+            const pursuit = this.pursuers.get(slot);
+            if (pursuit) {
+                this.pursuers.delete(slot);
+                enemy.stats.sb_hp = pursuit.hp;
+                enemy.stats.sb_exp = pursuit.exp;
+                enemy.time = -pursuit.recovery;
+                player.time = Math.min(player.time, pursuit.playerTime);
+                if (slot === v_a) s.ohoh = 0;
+            }
+            // Only an opponent already waiting in the room gets an opening swing.
+            const waiting = ambush && enemy.roomPosition === "center";
+            enemy.reactionQueue.push(this.scheduler.attackTimer(pursuit?.remaining ?? (waiting ? 1 : undefined)));
+            enemy.hp = enemy.stats.sb_hp;
+            enemies.push(enemy);
+        }
+        const active = (a: Actor) => a.isPlayer ? s.hp > 0 : !a.gone && a.stats.sb_hp > 0;
+        const live = () => enemies.filter(active);
+        let target = enemies[0];
+        const select = (a: Actor) => Object.assign(s, a.stats);
+        select(target);
+        const settle = (a: Actor) => {
+            const others = a.isPlayer ? live() : [player];
+            a.roomPosition = rules.afterAction(a.roomPosition, others.some(b => b.roomPosition === "center"));
+            if (a.isPlayer) s.playerPosition = a.roomPosition;
+            else s.entrances[a.slot] = {room: origin, position: a.roomPosition};
+        };
+        const leave = (a: Actor, direction: string) => {
+            a.gone = true;
+            this.leaveRoom(a.slot, a.destination, direction);
+        };
+        const run = async (a: Actor, phase: string) => {
+            select(a);
+            let escape: {room: number, direction: string} | undefined;
+            const timers = a.reactionQueue;
+            const hit = await this.combatAction(phase, (room, direction) => { escape = {room, direction}; });
+            a.stats = snapshot();
+            this.syncPlayer();
+            a.hp = a.stats.sb_hp;
+            // Reincarnation runs death scripts, then hands the turn to the new body.
+            if (a.slot && a.hp > 0) {
+                const next = this.scriptedCharacter(a.slot);
+                if (next && next !== a) {
+                    next.startBattle(a.roomPosition, a.stats);
+                    next.hp = a.hp;
+                    next.time = a.time;
+                    next.reactionQueue = timers;
+                    enemies[enemies.indexOf(a)] = next;
+                    if (target === a) target = next;
+                }
+            }
+            if (escape && active(a) && !a.pendingDodge) {
+                a.destination = escape.room;
+                if (!await rules.start(a, escape.direction, [player], () => true, async () => {})) {
+                    leave(a, escape.direction);
+                }
+            }
+            return hit;
+        };
+        const move = async (room: number, direction: string) => {
+            if (!room || !this.Check(room)) return false;
+            player.destination = room;
+            const contested = await rules.start(player, direction, live(),
+                a => !a.pendingDodge && !a.flags.retreating,
+                async a => rules.block(a, player, async hit => {
+                    if (await run(a, "intercept")) hit();
+                }));
+            if (!contested) player.gone = true;
+            return true;
+        };
+        const attack = async (a: Actor) => {
+            swing.time += this.scheduler.attackTicks;
+            await run(a, "turn");
+            player.time -= this.scheduler.attackTicks;
+            settle(player);
+        };
+        if (s.owow || s.bowready) {
+            await this.Shoot();
+            target.stats = snapshot();
+            target.hp = s.sb_hp;
+            if (s.sb_hp <= 0) await run(target, "vic");
+            player.time -= this.scheduler.attackTicks;
+        } else if (!ambush) {
+            await attack(target);
+            swing.time = this.scheduler.attackTicks;
+        }
+        const stopped = () => player.gone || s.r !== origin || s.slumber !== 0 || !active(player) || !live().length;
+        const input = async () => {
+            while (!stopped()) {
+                this.guard();
+                if (!active(target)) target = live()[0];
+                select(target);
+                for (const a of live()) {
+                    if (a.pendingDodge) this.say(a.stats.sb_n + " attempts to flee " + a.pendingDodge.direction);
+                }
+                this.ink(0);
+                this.say(")===|[>>>>>>>>>>>>>>>>>>");
+                const cmd = lower(await this.ask("")).trim();
+                const [verb, ...words] = cmd.split(/\s+/);
+                s.v = verb;
+                s.n = words.join(" ");
+                const matches = (a: Actor) => lower(a.stats.sb_n) === s.n || lower(s.b_n[a.slot]) === s.n ||
+                    !!this.scriptedCharacter(a.slot)?.aliases.includes(s.n);
+                if (verb === "block") {
+                    const candidates = live().filter(a => rules.canBlock(player, a));
+                    if (!candidates.length) {
+                        this.say("No one is trying to get past you.");
+                        continue;
+                    }
+                    const a = s.n ? candidates.find(matches) : rules.best(candidates,
+                        b => rules.hitChance(s.coor, b.stats.sb_ag, !!s.blind));
+                    if (!a) {
+                        this.say("You can't block that character.");
+                        continue;
+                    }
+                    await rules.block(player, a, async hit => {
+                        if (await run(a, "turn")) {
+                            hit();
+                            this.say("You block " + a.stats.sb_n + "'s way!");
+                        }
+                    });
+                    settle(player);
+                    return;
+                }
+                const exit = this.exits().find(e => e.direction === cmd || e.direction[0] === cmd);
+                if (exit) {
+                    if (!exit.room) this.say("You can't go that way.");
+                    if (await move(exit.room, exit.direction)) return;
+                    continue;
+                }
+                if (!cmd) {
+                    player.time -= this.scheduler.attackTicks;
+                    settle(player);
+                    return;
+                }
+                if (verb === "attack" || verb === "fight") {
+                    const a = live().find(matches);
+                    if (!a) {
+                        this.say("Who?");
+                        continue;
+                    }
+                    target = a;
+                    return attack(a);
+                }
+                let retreat = 0;
+                await this.Spells(room => { retreat = room; });
+                target.stats = snapshot();
+                target.hp = s.sb_hp;
+                this.syncPlayer();
+                if (retreat && await move(retreat, this.exits().find(e => e.room === retreat)?.direction ?? "back")) return;
+                if (cmd === "xa") continue;
+                if (s.sb_hp <= 0) await run(target, "vic");
+                player.time -= this.scheduler.attackTicks;
+                settle(player);
+                return;
+            }
+        };
+        // Start on the first tick, with initiative reactions before the first prompt.
+        player.time--;
+        swing.time++;
+        for (const a of enemies) a.time--;
+        while (!stopped()) {
+            this.guard();
+            await this.scheduler.tick([...enemies, player], {
+                active, stopped,
+                finish: async a => {
+                    const step = rules.finish(a);
+                    if (!step || !active(a)) return;
+                    if (a.isPlayer) player.gone = true;
+                    else leave(a, step.direction);
+                },
+                react: async a => {
+                    if (a.isPlayer) {
+                        if (!active(target)) target = live()[0];
+                        await run(target, "turn");
+                        if (!player.pendingDodge) settle(player);
+                    } else if (!a.pendingDodge) {
+                        await run(a, "opponent");
+                        if (!a.pendingDodge && active(a)) settle(a);
+                    }
+                },
+                turn: async a => {
+                    if (a.isPlayer) await input();
+                    else a.time -= this.scheduler.attackTicks;
+                },
+            });
+        }
+        if (player.gone && s.r === origin && s.hp > 0) {
+            const entrance = this.exits().find(e => e.room === player.destination)?.opposite;
+            for (const a of live()) {
+                if (!entrance || a.pendingDodge || !a.chase) continue;
+                const recovery = rules.pursuitTicks();
+                this.pursuers.set(a.slot, {
+                    remaining: a.reactionQueue[0].time, recovery, playerTime: player.time,
+                    hp: a.stats.sb_hp, exp: a.stats.sb_exp,
+                });
+                s.b[a.slot] = player.destination;
+                s.entrances[a.slot] = {room: player.destination, position: entrance};
+                this.say(a.stats.sb_n + " enters from the " + entrance + ".");
+            }
+            try {
+                await this.Move(player.destination);
+            } finally {
+                this.pursuers.clear();
             }
         }
     }
@@ -5622,9 +4754,8 @@ export class A3 extends GameState {
         let v_does_str = "";
         v_tohit = s.sb_ag * Math.random();
         v_hitted = s.coor * Math.random() * 1.5 * s.offhand;
-        if (s.sb_n == "fine gentleman") {
-            v_tohit = Math.random();
-        }
+        const opponent = this.scriptedCharacter(s.sb_bc);
+        if (opponent?.offhandEvasion !== undefined) v_tohit = Math.random() * opponent.offhandEvasion;
         if (s.hilev > 10) {
             v_hitted = v_hitted - s.hilev / (20 * Math.random());
         }
@@ -5669,12 +4800,7 @@ export class A3 extends GameState {
         }
         v_tdam = v_dam + v_pdam + v_mdam;
         v_ddam = v_tdam;
-        if (s.sb_n == "fine gentleman") {
-            v_tdam = v_tdam * 2 + 10;
-        }
-        if (s.sb_n == "cloaked vagabond" && s.wn == "rapier") {
-            v_tdam = v_tdam * 2 + 12;
-        }
+        v_tdam = opponent?.meleeDamage?.(v_tdam, s, true) ?? v_tdam;
         if (v_tdam > s.sb_hp) {
             v_ddam = s.sb_hp;
         }
@@ -5774,7 +4900,7 @@ export class A3 extends GameState {
     }
 
     // A3.BAS line 5137
-    async Look(): Promise<void> {
+    async Look(assessed = false): Promise<void> {
         const s = this.state;
         let v_a = 0;
         let v_des_str = "";
@@ -5889,17 +5015,8 @@ export class A3 extends GameState {
             this.ink(4);
             if (s.b[v_a] == s.r) {
                 if (Math.floor(Math.random() * s.hilev) < 25) {
-                    if (v_a === 114 && (s.flags[25] || s.trance === 7)) continue;
-                    if (s.b_n[v_a] == "doppleganger" && (s.flags[25] == -1 || s.trance == 7)) {
-                        this.say("    mirror beast");
-                    } else if (
-                        s.b_n[v_a] == "beatific monster" &&
-                        (s.flags[24] == -1 || (s.trance == 6 && s.flags[25] == 0))
-                    ) {
-                        this.say("    living statue");
-                    } else {
-                        this.say("    " + s.b_n[v_a]);
-                    }
+                    const label = this.scriptedCharacter(v_a)?.appearance() ?? s.b_n[v_a];
+                    if (label) this.say("    " + label);
                 }
             }
         }
@@ -5960,7 +5077,7 @@ export class A3 extends GameState {
             this.HintFromAss();
         }
         await this.Special();
-        await this.MadCheck(1);
+        await this.MadCheck(1, assessed);
     }
 
     // A3.BAS line 5293
@@ -5978,121 +5095,54 @@ export class A3 extends GameState {
     }
 
     // A3.BAS line 5305
-    async MadCheck(v_mov = 0): Promise<void> {
+    moveNpc(npc: A3Character, destination: number, roll: number) {
         const s = this.state;
-        let v_dir = Array.from({ length: 7 }, () => 0);
-        let v_dirn = Array.from({ length: 5 }, () => "");
-        let v_redo = 0;
-        let v_sees = 0;
-        let v_a = 0;
-        let v_c = 0;
-        let v_ikey_str = "";
-        let v_p = 0;
-        let v_shield = 0;
-        for (v_a = 1; v_a <= upperBound(s.b); v_a += 1) {
-            while (true) {
-                v_sees = 0;
-                if (
-                    s.b_n[v_a] == "wraith" ||
-                    s.b_n[v_a] == "wisp" ||
-                    s.b_n[v_a] == "beatific monster" ||
-                    s.b_n[v_a] == "gatekeeper"
-                ) {
-                    v_sees = -1;
-                }
-                if (s.invisible != 0 && s.b_n[v_a] == "potions dealer" && s.b[v_a] == s.r) {
-                    this.say("potions dealer - trying to sneak past me?");
-                    s.b_a[v_a] = "angry";
-                    v_sees = -1;
-                }
-                if (
-                    s.b[v_a] == s.r &&
-                    (instr(s.b_a[v_a], "evil") > 0 ||
-                        instr(s.b_a[v_a], "angry") > 0 ||
-                        (instr(1, s.b_a[v_a], "attack<") > 0 &&
-                            s.hp < val(mid(s.b_a[v_a], instr(1, s.b_a[v_a], "attack<") + 7, 3)))) &&
-                    (s.invisible == 0 || v_sees)
-                ) {
-                    if (v_c >= 1) {
-                        v_ikey_str = await this.GetKey();
-                    }
-                    s.ohoh = -1;
-                    await this.Fight(v_a);
-                    v_c = v_c + 1;
-                }
-                if (v_redo) {
-                    break;
-                }
-                v_redo = 0;
-                if (
-                    (instr(s.b_a[v_a], "wander") > 0 ||
-                        instr(s.b_a[v_a], "areaw") > 0 ||
-                        (instr(s.b_a[v_a], "flee") > 0 && s.b[v_a] == s.r && s.invisible == 0)) &&
-                    v_mov &&
-                    s.b[v_a] != 0
-                ) {
-                    do {
-                        this.guard();
-                        v_dir[1] = s.no[s.b[v_a]];
-                        v_dirn[1] = "north";
-                        v_dir[2] = s.ea[s.b[v_a]];
-                        v_dirn[2] = "east";
-                        v_dir[3] = s.so[s.b[v_a]];
-                        v_dirn[3] = "south";
-                        v_dir[4] = s.we[s.b[v_a]];
-                        v_dirn[4] = "west";
-                        v_p = Math.floor(Math.random() * 6) + 1;
-                        if (v_dir[1] == 0 && v_dir[2] == 0 && v_dir[3] == 0 && v_dir[4] == 0) {
-                            if (instr(s.b_a[v_a], "evil") > 0) {
-                                s.b_a[v_a] = "evil";
-                            } else {
-                                s.b_a[v_a] = "";
-                            }
-                            v_redo = -1;
-                        }
-                    } while (
-                        -Number(instr(s.b_a[v_a], "flee") > 0) &&
-                        -Number(s.invisible == 0) &&
-                        -Number(s.b[v_a] == s.r) &&
-                        -Number(v_dir[v_p] == 0)
-                    );
-                    if (
-                        v_p <= 4 &&
-                        v_dir[v_p] > 0 &&
-                        (s.desc[v_dir[v_p]] == s.desc[s.b[v_a]] ||
-                            (instr(s.b_a[v_a], "evil") == 0 && instr(s.b_a[v_a], "areaw") == 0))
-                    ) {
-                        if (s.b[v_a] == s.r) {
-                            this.ink(2);
-                            if (s.blind != 0) {
-                                this.say("You hear the noise of someone leaving.");
-                            }
-                            if (s.blind == 0) {
-                                this.say(s.b_n[v_a] + " leaves " + v_dirn[v_p] + ".");
-                            }
-                        }
-                        s.b[v_a] = v_dir[v_p];
-                        if (s.b[v_a] == s.r) {
-                            this.ink(2);
-                            if (s.blind != 0) {
-                                this.say("You hear the noise of someone entering the area.");
-                            }
-                            if (s.blind == 0) {
-                                this.say(s.b_n[v_a] + " enters from " + v_dirn[((v_p + 1) % 4) + 1] + ".");
-                            }
-                            v_redo = -1;
-                        }
-                    }
-                }
-                if (v_redo) {
-                    continue;
-                }
-                break;
+        const slot = npc.slot;
+        const directions = ["north", "east", "south", "west"];
+        if (npc.room === s.r) {
+            this.ink(2);
+            this.say(s.blind ? "You hear the noise of someone leaving." : npc.name + " leaves " + directions[roll] + ".");
+        }
+        const entrance = directions[(roll + 2) % 4];
+        s.b[slot] = destination;
+        s.entrances[slot] = {room: destination, position: entrance};
+        this.syncLocation(npc);
+        npc.roomPosition = entrance;
+        if (destination === s.r) {
+            this.ink(2);
+            this.say(s.blind ? "You hear the noise of someone entering the area." : npc.name + " enters from " + entrance + ".");
+        }
+    }
+
+    async MadCheck(moving = 0, assessed = false): Promise<void> {
+        if (!assessed) await this.encounterRoom(false);
+        const s = this.state;
+        let fights = 0;
+        // A3 ends the movement pass on the first arrival or blocked wanderer.
+        // Later slots can still confront the player in the same round.
+        let allowMovement = !!moving;
+        const confront = async (npc: A3Character) => {
+            if (npc.room !== s.r || !npc.attacking || npc.dead) return;
+            if (fights++) await this.GetKey();
+            s.ohoh = -1;
+            await this.Fight(npc.slot, true);
+        };
+        for (const npc of this.characters) {
+            const origin = s.r;
+            await confront(npc);
+            if (s.r !== origin) return;
+            if (!allowMovement || !npc.room || npc.dead || this.scripted.get(npc.slot) !== npc) continue;
+            const previous = npc.room;
+            await npc.idle();
+            if (npc.stuck || (previous !== origin && npc.room === origin)) {
+                allowMovement = false;
+                if (npc.room === origin) await npc.encounter(this.player);
+                await confront(npc);
+                if (s.r !== origin) return;
             }
         }
         this.ink(0);
         s.bonusb = 0;
-        v_shield = 0;
         s.magbonus = 0;
         s.trancebonus = 0;
     }
@@ -6241,6 +5291,13 @@ export class A3 extends GameState {
             if (s.r !== r) return;
             s.v = v;
             s.n = n;
+        }
+        if (!["save", "load", "block", "n", "s", "e", "w"].includes(s.v)) {
+            s.playerPosition = this.movement.afterAction(s.playerPosition, false);
+        }
+        if (s.v === "block") {
+            this.say("No one is trying to get past you.");
+            return;
         }
         if (s.v == "save") {
             if (s.soulless) {
@@ -6536,6 +5593,10 @@ export class A3 extends GameState {
             await this.Look();
             return;
         }
+        if ((s.v == "attack" || s.v == "fight" || s.v == "get") && !s.n) {
+            this.say("You'll have to be more specific.");
+            return;
+        }
         if (s.v == "attack" || s.v == "shoot") {
             if (s.n == "door" && s.v == "attack" && s.r == 25) {
                 if (s.msp < 70) {
@@ -6555,7 +5616,8 @@ export class A3 extends GameState {
                 s.bowready = 0;
             }
             for (v_a = 1; v_a <= upperBound(s.b); v_a += 1) {
-                if (s.b[v_a] == s.r && lower(s.b_n[v_a]) == lower(s.n)) {
+                if (s.b[v_a] == s.r && (lower(s.b_n[v_a]) == lower(s.n) ||
+                    this.scriptedCharacter(v_a)?.aliases.includes(lower(s.n)))) {
                     s.owow = 0;
                     if (s.v == "shoot") {
                         s.owow = -1;
@@ -7231,6 +6293,7 @@ export class A3 extends GameState {
         }
         s.sp = s.sp - 1;
         s.lastroom = s.r;
+        s.playerPosition = this.exits().find(exit => exit.room === v_place)?.opposite ?? "center";
         s.r = v_place;
         if (s.blind > 0) {
             s.blind = s.blind - 1;
@@ -7296,12 +6359,9 @@ export class A3 extends GameState {
             if (s.flags[28]) {
                 s.i[s.r] = 35;
             }
-        } else if (s.r == 4) {
-            if (s.b[100] == s.r) {
-                this.DelOBJ("chicken leg", s.r);
-            }
         }
-        await this.Look();
+        await this.encounterRoom(true);
+        await this.Look(true);
     }
 
     // A3.BAS line 6628
@@ -7572,12 +6632,9 @@ export class A3 extends GameState {
     }
 
     // A3.BAS line 6872
-    OpponentSpells(): void {
+    OpponentSpells(flee?: (room: number, direction: string) => void): void {
         const s = this.state;
         let v_num = 0;
-        let v_a = 0;
-        let v_d = 0;
-        let v_f_str = "";
         v_num = s.sb_max * Math.random();
         if (v_num <= s.sb_min) {
             this.ink(5);
@@ -7585,7 +6642,12 @@ export class A3 extends GameState {
             if (choice6882 === "sleep") {
                 this.say(concat(concat(concat(s.sb_n, " opens "), s.sb_gend3), " mouth wide..."));
                 s.slumber = s.sb_maglev;
-                s.b_a[s.sb_bc] = "";
+                const caster = this.scriptedCharacter(s.sb_bc);
+                if (caster) {
+                    caster.flags.angry = false;
+                    caster.flags.pacified = true;
+                    caster.attacking = false;
+                }
             } else if (choice6882 === "scream") {
                 if (s.flags[24] == 0 && s.flags[25] && s.trance < 6) {
                     this.say(concat(s.sb_n, " lets out a peircing scream.  Your blood freezes in your veins."));
@@ -7595,12 +6657,7 @@ export class A3 extends GameState {
                 }
             } else if (choice6882 === "vanish") {
                 this.say(concat(s.sb_n, " vanishes in a bright flash."));
-                if (s.sb_n == "scrub turkey") {
-                    do {
-                        this.guard();
-                        s.b[s.sb_bc] = 161 + Math.floor(14 * Math.random());
-                    } while (-Number(s.b[s.sb_bc] == s.r));
-                }
+                this.scriptedCharacter(s.sb_bc)?.vanish?.();
                 s.slumber = -1;
             } else if (choice6882 === "powermaxout") {
                 this.say(concat(s.sb_n, " casts powemaxout."));
@@ -7626,29 +6683,11 @@ export class A3 extends GameState {
                 );
                 s.blind = 1;
             } else if (choice6882 === "flee") {
-                do {
-                    this.guard();
-                    v_a = Math.floor(Math.random() * 4);
-                    if (v_a == 0) {
-                        v_d = s.no[s.r];
-                        v_f_str = "north";
-                    }
-                    if (v_a == 1) {
-                        v_d = s.ea[s.r];
-                        v_f_str = "east";
-                    }
-                    if (v_a == 2) {
-                        v_d = s.we[s.r];
-                        v_f_str = "west";
-                    }
-                    if (v_a == 3) {
-                        v_d = s.so[s.r];
-                        v_f_str = "south";
-                    }
-                } while (-Number(v_d == 0));
-                s.b[s.sb_bc] = v_d;
-                this.say(concat(concat(concat(s.sb_n, " flees to the "), v_f_str), "."));
-                s.slumber = -1;
+                const exits = this.exits().filter(exit => exit.room > 0);
+                if (!exits.length) return;
+                const exit = exits[Math.floor(Math.random() * exits.length)];
+                if (flee) flee(exit.room, exit.direction);
+                else this.leaveRoom(s.sb_bc, exit.room, exit.direction);
             } else if (choice6882 === "hum") {
                 this.say(concat(space(2), s.sb_n + " hums softly to " + s.sb_gend2 + "self."));
                 s.sb_hp = s.sb_hp + s.sb_maglev;
@@ -7688,18 +6727,8 @@ export class A3 extends GameState {
                 if (v_tdam > s.sb_hp) {
                     v_tdam = s.sb_hp;
                 }
-                if (s.pet[v_a].pettype == "wolf" && (s.sb_n == "jespridge head" || s.sb_n == "jespridge tail")) {
-                    v_tdam = v_tdam + Math.floor(Math.random() * 50) + 20;
-                }
-                if (s.pet[v_a].pettype == "trained cobra" && s.sb_n == "snarling wolf") {
-                    v_tdam = v_tdam + Math.floor(Math.random() * 20) + 5;
-                }
-                if (
-                    (s.pet[v_a].pettype == "hunting dog" || s.pet[v_a].pettype == "rat terrier") &&
-                    s.sb_n == "cloaked vagabond"
-                ) {
-                    v_tdam = v_tdam * 3;
-                }
+                const opponent = this.scriptedCharacter(s.sb_bc);
+                v_tdam = opponent?.petDamage?.(v_tdam, s.pet[v_a].pettype) ?? v_tdam;
                 s.sb_exp = s.sb_exp + v_tdam;
                 s.sb_hp = s.sb_hp - v_tdam;
                 if (s.pet[v_a].xp > -1) {
@@ -8581,6 +7610,7 @@ export class A3 extends GameState {
         await this.CreateOBJ(-133, "acid");
         await this.CreateOBJ(133, "bag of gold", 645);
         await this.CreateOBJ(265, "bag of gold", 68);
+        await this.CreateOBJ(-nursery, storyTitle);
         await this.CreateOBJ(-273, "History of Benconovic");
         await this.CreateOBJ(-273, "The Little Bug");
         await this.CreateOBJ(-273, "How to Smelt Iron");
@@ -8605,54 +7635,26 @@ export class A3 extends GameState {
             s.ass = 1;
         }
         this.say('Type "assistant off" or "assistant on" to toggle assistant during game.');
-        s.b[10] = 9;
-        s.b_n[10] = "dog";
-        s.b[19] = 33;
-        s.b_n[19] = "Governor Foot";
-        s.b[20] = 17;
-        s.b_n[20] = "peasant elder";
-        s.b[21] = 163;
-        s.b_n[21] = "Jonas";
-        s.b[22] = 351;
-        s.b_n[22] = "Mariel";
-        s.b[24] = 119;
-        s.b_n[24] = "spindle giant";
-        s.b_a[24] = "evil";
-        s.b[74] = 313;
-        s.b_n[74] = "river demon";
-        s.b_a[74] = "evil";
-        s.b[75] = 337;
-        s.b_n[75] = "serpent";
-        s.b_a[75] = "evil";
-        s.b[100] = 4;
-        s.b_n[100] = "feral dog";
-        s.b_a[100] = "evil";
-        s.b[113] = 142;
-        s.b_n[113] = "decapod";
-        s.b_a[113] = "evil";
-        s.b[114] = 146;
-        s.b_n[114] = "beatific monster";
-        s.b_a[114] = "evil";
+        this.placeCharacter(10, 9, "dog", true);
+        this.placeCharacter(19, 33, "Governor Foot", true);
+        this.placeCharacter(20, 17, "peasant elder", true);
+        this.placeCharacter(21, 163, "Jonas", true);
+        this.placeCharacter(22, 351, "Mariel", true);
+        this.placeCharacter(24, 119, "spindle giant", true);
+        this.placeCharacter(74, 313, "river demon");
+        this.placeCharacter(75, 337, "serpent");
+        this.placeCharacter(100, 4, "feral dog");
+        this.placeCharacter(113, 142, "decapod");
+        this.placeCharacter(114, 146, "beatific monster");
         for (v_a = 115; v_a <= 118; v_a += 1) {
-            s.b[v_a] = 188 + Math.floor(Math.random() * 7);
-            s.b_n[v_a] = "barley moa";
-            s.b_a[v_a] = "evil/wander";
+            this.placeCharacter(v_a, 188 + Math.floor(Math.random() * 7), "barley moa");
         }
-        s.b[119] = 195;
-        s.b_n[119] = "Farmer Man";
-        s.b[120] = 195;
-        s.b_n[120] = "Farm Wife";
-        s.b[121] = 143;
-        s.b_n[121] = "wise man";
-        s.b[123] = 310;
-        s.b_n[123] = "crocodile";
-        s.b_a[123] = "evil";
-        s.b[125] = 125;
-        s.b_n[125] = "potions dealer";
-        s.b_a[125] = "";
-        s.b[145] = 459;
-        s.b_n[145] = "old sage";
-        s.b_a[145] = "calm";
+        this.placeCharacter(119, 195, "Farmer Man", true);
+        this.placeCharacter(120, 195, "Farm Wife", true);
+        this.placeCharacter(121, 143, "wise man", true);
+        this.placeCharacter(123, 310, "crocodile");
+        this.placeCharacter(125, 125, "potions dealer");
+        this.placeCharacter(145, 459, "old sage");
     }
 
     // A3.BAS line 7914
@@ -9137,6 +8139,16 @@ export class A3 extends GameState {
                     this.say("addition to having a mild intoxicating effect.  It is");
                     this.say("also used in some potions.");
                 }
+            } else if (choice8276 === lower(storyTitle)) {
+                this.say(`"...but I'll eat you up", said the jespridge. "And then I'll slice you`);
+                this.say('with my tail."');
+                this.say();
+                this.say('The wolf grinned, not nicely. "You have two sides," she said. "I have');
+                this.say('seven." Around them, in the darkness, another pair of yellow eyes gleamed.');
+                this.say("And another. And another. The jespridge saw the last direction it could");
+                this.say("turn where there were no eyes in the dark, and that direction was home.");
+                this.say("He slithered off like a jet. To this day, the wolves have their forest,");
+                this.say("and the jespridge has his.");
             } else if (choice8276 === "the little bug") {
                 this.say("The little bug likes to eat, and one day he's eating some corn when");
                 this.say('a farmer see him.  "Little bug, why are you eating my corn?" says');
@@ -9529,7 +8541,7 @@ export class A3 extends GameState {
     }
 
     // A3.BAS line 8801
-    async Spells(): Promise<void> {
+    async Spells(escape?: (room: number) => void): Promise<void> {
         const s = this.state;
         let v_d1 = "";
         let v_d2 = "";
@@ -9616,7 +8628,8 @@ export class A3 extends GameState {
                 this.say("You are too weak!");
                 return;
             }
-            await this.Move(s.lastroom);
+            if (escape) escape(s.lastroom);
+            else await this.Move(s.lastroom);
         } else if (choice8833 === "cast") {
             if (s.flags[14]) {
                 this.ink(5);
@@ -10245,31 +9258,11 @@ export class A3 extends GameState {
     // A3.BAS line 9376
     async Talk(): Promise<void> {
         const s = this.state;
-        let v_a = 0;
-        let v_w1_str = "";
-        let v_w2_str = "";
-        let v_d = 0;
-        let v_yn_str = "";
-        let v_stwn_str = "";
-        let v_stw2n_str = "";
-        let v_star_str = "";
         s.n = lower(s.n);
-        for (v_a = 1; v_a <= upperBound(s.b); v_a += 1) {
-            if (s.b[v_a] == s.r) {
-                if (instr(s.b_n[v_a], " ") != 0) {
-                    v_w1_str = left(s.b_n[v_a], instr(s.b_n[v_a], " ") - 1);
-                    v_w2_str = right(s.b_n[v_a], len(s.b_n[v_a]) - instr(s.b_n[v_a], " "));
-                } else {
-                    v_w1_str = s.b_n[v_a];
-                    v_w2_str = "";
-                }
-                if (s.n == lower(s.b_n[v_a]) || s.n == lower(v_w1_str) || s.n == lower(v_w2_str)) {
-                    s.v = "talking";
-                    break;
-                }
-            }
-        }
-        if (v_a > upperBound(s.b)) {
+        const present = this.characters.filter(npc => s.b[npc.slot] === s.r);
+        const speaker = present.find(npc => lower(npc.name) === s.n) ??
+            present.find(npc => npc.aliases.includes(s.n) || lower(npc.name).split(" ").includes(s.n));
+        if (!speaker) {
             this.say("They are not here.");
             return;
         }
@@ -10281,1110 +9274,15 @@ export class A3 extends GameState {
             }
             return;
         }
-        const choice9410 = s.n;
-        if (choice9410 === "police chief" || choice9410 === "chief") {
-            if (s.flags[3] == 0) {
-                this.say("Greetings, traveler.  You come upon our little town in inauspicious");
-                this.say("times: it is but a shadow of its former self.  Our protracted war");
-                this.say("against the neighboring town of Ruehont has left our population");
-                this.say("decimated, and much of Adilon in ruins.  But we stand firm!");
-            } else {
-                this.say("The governor is my cousin.  He lies now on his deathbed... There");
-                this.say("can be no doubt that agents of Ruehont are to blame.  If he dies,");
-                this.say("I shall be honor-bound to lead an invasion of Ruehont and exter-");
-                this.say("minate its denizens to the last stray dog!");
-                v_d = await this.InLineMenu("Good luck with that!", "Perhaps I can be of service?");
-                if (v_d == 1) {
-                    this.say('With "luck", the governor will recover and no such course will');
-                    this.say("be necessary.  Let our enemies hope it comes out so!");
-                } else {
-                    this.say("You wish to offer your services as a guard?");
-                    v_d = await this.InLineMenu("Yes!", "I had something else in mind...");
-                    if (v_d == 1) {
-                        this.say("Traveler, your reputation proceeds you.  I require a steady hand");
-                        this.say("behind the shield that upholds the honor of Adilon.  You could");
-                        this.say("not be relied on to stay at your post!");
-                    } else {
-                    }
-                }
-            }
-        } else if (choice9410 === "guard conscript" || choice9410 === "guard") {
-            if (s.r == 47) {
-                if (s.b_t[v_a] == 0) {
-                    this.say("I've been drafted into service as a guard to help");
-                    this.say("protect the town from Ruehont.  Do you want to see");
-                    this.say("my medals?");
-                    s.b_t[v_a] = 1;
-                } else if (s.b_t[v_a] == 1) {
-                    this.say("Actually, this guarding business isn't all that it's cracked");
-                    this.say("up to be.  Basically what it means is that when the next");
-                    this.say("invasion happens, I'm the first one who gets it.  I try not");
-                    this.say("to think about it too hard.");
-                } else if (s.b_t[v_a] == 2) {
-                    this.say("I don't know why they even have us out here... it's not like");
-                    this.say("there's much left of the town to protect.  ");
-                }
-            } else if (s.r == 80) {
-                if (s.flags[3] == 0) {
-                    this.say("I am standing guard!  Against enemies from Ruehont!  Sir!");
-                    this.say("Even though if they invade it will be from the other side");
-                    this.say("of town!  Sir!");
-                } else {
-                    this.say("The news about the governor is terrible!  Sir!");
-                }
-            } else if (s.r == 135 || s.r == 124) {
-                this.say("I wouldn't proceed any further.  There are vagrants and");
-                this.say("ruffians thataway.");
-            }
-        } else if (choice9410 === "guard") {
-            if (s.r == 291) {
-                this.say("You may not pass!");
-            }
-        } else if (choice9410 === "watchman") {
-            if (s.flags[4] == 0) {
-                this.say("This town has a problem which I would pay 100 gp to have you");
-                this.say("solve.  Somewhere north of here on Pensylvania Avenue there");
-                this.say("is a large, ferocious dog who is terrorizing the citizens and");
-                this.say("needs to be put down quickly.  If you could just nip over");
-                this.say("there and dispatch the beast, I would be most grateful.");
-                this.say();
-                this.say("Please hurry, all the shopkeepers have closed down and gone");
-                this.say("home out of fear for their lives.  If they don't reopen soon");
-                this.say("the town's economy could suffer badly.");
-                s.flags[4] = -1;
-                if (s.ass == 1) {
-                    this.ink(5);
-                    this.say("Assistant -- sounds like a good deal.  Just head north...");
-                    this.ink(0);
-                }
-            } else if (s.flags[4] == -1 && s.flags[5] == 0 && s.b[100] != 0) {
-                this.say("Hurry up, why don't you?  Your reward is ready and waiting.");
-            } else if (s.b[100] == 0 && s.flags[3] == 0 && s.flags[5] == 0) {
-                this.say("Excellent work!  The stores can reopen now, which I'm sure");
-                this.say("pleases you nearly as much as it pleases me.  And as for your");
-                this.say("reward - let it never be said that I wasn't a man of my word.");
-                this.say("You've certainly earned it.");
-                s.gp = s.gp + 100;
-                this.ink(2);
-                this.say("-- recieved 100 gp");
-                s.flags[5] = -1;
-            } else if (s.flags[3] == -1) {
-                this.say("The governor's illness is very serious and very sudden.");
-                this.say("We do not know the cause of it, but some of us suspect");
-                this.say("it might be poison, probably from those dirty foreigners");
-                this.say("in Ruehont.  Whatever the cause, the doctors are unable");
-                this.say("to help him and fear that he may die unless a cure is found");
-                this.say("soon.  This is a dark day for Adilon, my friend.");
-            } else {
-                this.say("All is well in Adilon today, my friend.  Despite the best");
-                this.say("efforts of the traitorous spies in Ruehont, we continue to");
-                this.say("prosper.  Thank God for our dear governor.");
-            }
-        } else if (choice9410 === "clubman") {
-            this.say("ummm?... whaa?... who is 'clubman'...");
-        } else if (choice9410 === "fine gentleman" || choice9410 === "gentleman") {
-            this.say("Are you a member of the aristocracy?  No... you're not worth my time.");
-        } else if (choice9410 === "wizened dwarf" || choice9410 === "bearded dwarf" || choice9410 === "dwarf") {
-            if (s.b_n[v_a] == "wizened dwarf") {
-                this.say("Ho up, laddybuck!  A couple of things ye might want to know before ye proceed");
-                this.say("any further.  First off, there're some of my kin in these here woods who're a");
-                this.say("good sight younger and less peaceable than I am.  They're good lads, but they");
-                this.say("can be a trifle hotheaded at times - some of 'em may even try to kill ye.  If");
-                this.say("ye give 'em a good beating the first time round, though, they should leave ye");
-                this.say("alone in the future- hotheaded they may be, but any dwarf knows when he's met");
-                this.say("his match.");
-                this.say("Second thing... <shudder>... ye'll do well to keep an eye out for the Spindle");
-                this.say("Giant.  Mostly keeps to his corner in the south-west of the woods, but he's");
-                this.say("been known to wander a bit now and then...  Killed more of my kinsmen than I");
-                this.say("care to think about, that one has.  If ye see him, I'd advise ye to turn");
-                this.say("around the other way and run til yer legs give out.  That's what the rest of");
-                this.say("us do.");
-            } else {
-                this.say("All us dwarves in this forest live in constant fear of the Spindle Giant.");
-                this.say("He's been here ever since we can remember... which is a long way back.  No");
-                this.say("one even tries to fight him anymore, too many of us have already died trying.");
-                this.say();
-                this.say("A hard blow with a blunt object is the only thing likely to shatter those");
-                this.say("spindly legs of his... though you'd have a job hitting him, he's pretty quick.");
-            }
-        } else if (choice9410 === "governor foot" || choice9410 === "governor") {
-            if (s.flags[3] == 0 && s.flags[17] == 0) {
-                this.say("Good evening, citizen!  I'm afraid I can't talk much,");
-                this.say("as I'm slightly busy at the moment, but you may rest");
-                this.say("assured that I have the best interests of the town at");
-                this.say("heart at all times.  Now excuse me please, there are");
-                this.say("papers to be filed, alas...");
-            } else if (this.InvOBJ("draught of paradise") == 0 && s.flags[17] == 0) {
-                this.say("Get out... let an old man die in peace...");
-            } else if (s.flags[17] == -1) {
-                this.say("The threat of invasion from Ruehont looms from the west.");
-                this.say("However, thanks to you I am healthy and strong again and");
-                this.say("well enough to lead the troops into battle in our defense.");
-            } else {
-                this.say("What is this?  Surely that bottle in your hand is not");
-                this.say("what it looks like?");
-                this.say("Give governor Foot your draught of paradise? (y/n)");
-                v_yn_str = await this.GetYN();
-                if (v_yn_str == "y") {
-                    this.say(concat(s.name, " - With my compliments, governor."));
-                    await this.Pause(4);
-                    this.say();
-                    this.say("The governor takes the draught of paradise from your hand and drains");
-                    this.say("it with one swallow.  A look of rapture creeps across his face. In");
-                    this.say("seconds you can see his strength returning.");
-                    await this.Pause(6);
-                    this.say(
-                        concat(
-                            String.fromCharCode(34),
-                            "Thank you, my son.  As we speak I feel stronger than ever.  Now",
-                        ),
-                    );
-                    this.say(concat("let all of Ruehont tremble!", String.fromCharCode(34)));
-                    await this.Pause(4);
-                    this.say();
-                    this.say("Cleric tendant: ring the town bell!  The other one this time!  The");
-                    this.say("governor is healed!");
-                    s.flags[3] = 0;
-                    this.DelOBJ("draught of paradise");
-                    this.CalcAllInv();
-                    s.flags[17] = -1;
-                    s.b[72] = 0;
-                } else {
-                    this.say(concat(s.name, " - Never!"));
-                    await this.Pause(4);
-                    this.say();
-                    this.say("The governor lurches to his feet.");
-                    this.say('"Fool!  I am the only person in this town keeping the armies of');
-                    this.say("Ruehont at bay, and you would deny me the only treatment likely to");
-                    this.say('be effective!  You are worse than a fool. You are a traitor!"');
-                    this.say();
-                    await this.Pause(8);
-                    this.say("The governor rises from his place on the bed and reaches out");
-                    this.say("for his sword.  In a delerium of fever, he raises it above");
-                    this.say("his head and advances toward you.");
-                    this.say();
-                    await this.Pause(6);
-                    this.say(
-                        concat(
-                            concat(String.fromCharCode(34), "Die, treasonous wretch!"),
-                            String.fromCharCode(34),
-                        ),
-                    );
-                    this.say();
-                    await this.Pause(2);
-                    this.say("Before he can reach you, however, his legs give out and he");
-                    this.say("falls, smashing expensive china with his sword.  He does not");
-                    this.say("get up.  He takes a last, gasping breath and then lays still.");
-                    await this.Pause(7);
-                    this.say();
-                    this.say("Cleric tendant: ring the town bell!  The governor is dead!");
-                    s.govdead = -1;
-                    if (s.ass == 1) {
-                        this.ink(5);
-                        this.say("Assistant -- Uh-oh.");
-                    }
-                    s.b[19] = 0;
-                    s.b[72] = 0;
-                }
-            }
-        } else if (choice9410 === "cleric tendant" || choice9410 === "cleric") {
-            this.say("Shhh!  The governor needs his rest, if he is to recover.");
-        } else if (choice9410 === "bow maker") {
-            this.say("Make yourself at home!  I've got bows, arrows... well, thats about it, I guess.");
-            this.say("If you want to buy something please read the sign.");
-        } else if (choice9410 === "harlan") {
-            this.say("Greetings, I'm Harlan.  I am the greatest master of animals you will ever");
-            this.say("meet.  If you want to buy animals, read the sign to see what types and prices");
-            this.say('I have available.  Otherwise, if you want training for your pets, type "list".');
-            this.say('If you want to get rid of unwanted animals, type "sell" and the name or species');
-            this.say('of the pet.  For example, "sell wolf" or "sell Daisy".  The price you\'ll get');
-            this.say("varies depending on the pet's species and level.");
-            this.say('You can also type "heal" to have your pets\' hit points restored.  For');
-            this.say('example, type "heal falcon" or "heal owl".');
-        } else if (choice9410 === "beggar") {
-            if (s.flags[8] == 0 && s.flags[9] == 0) {
-                this.say("Could you afford me 10 gp of spare change? (y /n)");
-                v_yn_str = await this.GetYN();
-                if (v_yn_str == "y") {
-                    if (s.gp < 10) {
-                        this.say("You don't have that.");
-                        return;
-                    }
-                    this.say("Hey, thanks!");
-                    s.gp = s.gp - 10;
-                    s.flags[8] = -1;
-                } else {
-                    this.say("Generosity is a virtue.");
-                }
-            } else if ((s.flags[9] == 0 && s.flags[8] == -1) || (s.flags[9] == -1 && s.flags[8] == 0)) {
-                if (s.flags[9] == 0) {
-                    this.say("Oh, right, you gave me ten bucks, didn't you?  I owe you something in");
-                    this.say("exchange.  I will share some of my knowledge with you:");
-                    this.say("This whole area was once a part of Adilon.  There were houses, shops, all");
-                    this.say("kinds of things here.  Then about a hundred years ago a violent civil war");
-                    this.say("broke out, and the whole town was burned to the ground.  They just never");
-                    this.say("got around to rebuilding this part.");
-                    await this.Pause(11);
-                    this.say("Hey, I'll bet you didn't know I used to be a history professor?  For");
-                    this.say("another $20 I can tell you the way to paradise, as according to Heron the");
-                    this.say("ancient scholar.");
-                } else {
-                    this.say("You want to hear about the way to paradise now?");
-                    this.say("If you've got 20 gold, my offer still stands.");
-                }
-                this.say("Pay 20gp?  (Y/N)");
-                if ((await this.GetYN()) == "y") {
-                    s.gp = s.gp - 20;
-                    this.say("Alright, here's what you need to know:");
-                    this.say("  According to Heron, paradise is actually quite close by.  Closer than");
-                    this.say("you would guess, in fact, but not easy to get to.  The nearest entrance ");
-                    this.say("is somewhere in our very own town.  The exact location is lost, most");
-                    this.say("unfortunately - but, there may still be a way to find it.  I will tell");
-                    this.say("you about that, too.");
-                    await this.Pause(10);
-                    this.say("  This is just something I dug up in the ancient scrolls when I was a");
-                    this.say("young doctorate student, understand.  The text was incomplete, but here's");
-                    this.say("what I learned from it:");
-                    this.say("  To start with you are going to have to go to the mushroom forest and");
-                    this.say("find yourself a nice dwarf mushroom.  They aren't too common, but look");
-                    this.say("hard enough and you are sure to find one laying around somewhere.  Next");
-                    this.say("you need a good flask of wine, probably from the grocer's downtown, and a");
-                    this.say("beaker of special brewing acid from the magic store.  All this is going");
-                    this.say("to make you a potion which will put you into a special magical trance,");
-                    this.say("where hopefully a vision will appear and tell you where the entrance to");
-                    this.say("paradise is.  The real potent ingredients here are the mushroom and the");
-                    this.say("wine - the acid is just to act as a sort of catalyst.  In fact the");
-                    this.say("mushroom by itself is good for some minor insights, but for the kind of");
-                    this.say("genuine spiritual illumination you need, it's going to take a much more");
-                    this.say("powerful dose.");
-                    this.say("More, press a key...");
-                    await this.GetKey();
-                    this.say();
-                    this.say("  OK... now, once you have the mushroom, the wine, and the acid, find a");
-                    this.say("big steel mixing pot and mix them all together.  You should end up with");
-                    this.say("a blue, translucent liquid which you can store in a flask.  This is known");
-                    this.say("as the 'Druaght of Visions'.  It was well known to the ancients.  Before");
-                    this.say("you drink it, make sure you are in a safe place.  You might wander around");
-                    this.say("without noticing it while you are in the trance, and you wouldn't want");
-                    this.say("to get killed or anything...");
-                    this.say("Here - I'll jot down all this on this scrap of parchment, just in case");
-                    this.say("you forget.");
-                    await this.CreateOBJ(-1, "parchment");
-                    this.ink(2);
-                    this.say("--Recieved parchment--");
-                    this.ink(0);
-                    this.say("More, press a key...");
-                    await this.GetKey();
-                    this.say();
-                    this.say("  Once you locate the right entrance, you should be able to step through");
-                    this.say("into Benconovic, which is a little village just west of paradise itself.");
-                    this.say("From there it should be an easy journey down to the crossroad of skulls.");
-                    this.say("Once you find the crossroads, just head east, through the gate, and you're");
-                    this.say("there.  I should tell you though, according to Heron there is a monster");
-                    this.say("of some kind guarding the entrance.");
-                    this.say("  But keep in mind, this is all just research and speculation on my part.");
-                    this.say("I have no idea whether it will actually work or not.  Thanks for the $20!");
-                    s.flags[8] = -1;
-                    s.flags[9] = -1;
-                } else {
-                    this.say("Alright, suit yourself...");
-                    s.flags[8] = 0;
-                    s.flags[9] = -1;
-                }
-            } else if (s.flags[9] == -1 && s.flags[8] == -1) {
-                this.say("You've given me enough.  Get out!");
-            }
-        } else if (choice9410 === "peasant man" || choice9410 === "bill") {
-            if (v_a == 39) {
-                if (s.hilev > 20) {
-                    this.say("Are you all right, man?  Your eyes look kind of funny...");
-                } else if (s.flags[3] == 0) {
-                    this.say("I'm working as hard as I can, to make this town run");
-                    this.say("It would be nice to get paid for it, but that wouldn't be fair, would it?");
-                    this.say("economic stability");
-                    this.say("Would you guess it?  I write Haikus in my spare time.");
-                } else {
-                    this.say("Heard tell the governor was sick");
-                    this.say("Wish I could say I cared, but what's he ever done for me?");
-                    this.say("voice of the people");
-                    this.say('Economy of this town is so damn "stable" there hasn\'t been');
-                    this.say("a job opening in three years.");
-                }
-                if (s.b_n[v_a] == "peasant man") {
-                    this.say("Name's Bill, by the way.");
-                    s.b_n[v_a] = "Bill";
-                }
-            } else if (v_a == 51 && s.n != "bill") {
-                if (s.flags[3] == 0 || s.hilev > 20) {
-                    this.say("Out of my way, please, I'm busy.");
-                } else if (s.b_t[51] == 0) {
-                    this.say("The governor's sick, you know.  Too bad no one around here knows anything");
-                    this.say("about medicine.  Actually there was an old sage in town once who might");
-                    this.say("have been able to help, but he gave up the scholarly life and went up north");
-                    this.say("to the ruins to become a beggar.  Who can say why.  He may still be alive");
-                    this.say("up there, but I couldn't tell you for sure...");
-                    if (s.ass == 1) {
-                        this.ink(5);
-                        this.say();
-                        this.say("Assistant -- may be you should find this old scholar...");
-                    }
-                }
-            }
-        } else if (choice9410 === "peasant woman") {
-            if (v_a == 40) {
-                if (s.flags[3] == 0 || s.hilev > 20) {
-                    this.say("Excuse me, pardon me, I have lots of work to do.");
-                } else {
-                    this.say("Have you heard about the governor?  Dreadful news, isn't it?");
-                    this.say("I heard he might be dying...");
-                }
-            } else if (v_a == 41) {
-                if (s.flags[3] == 0 || s.hilev > 20) {
-                    this.say("Beautiful day out, isn't it?  I'm thinking of heading to the beach soon.");
-                } else {
-                    this.say("You've heard about the governor, haven't you?  Of course you have.");
-                    this.say("I suppose my old aunt the herbalist will be wanting to get involved.");
-                    this.say("She really shouldn't, though, she's much too old to be off hunting");
-                    this.say("after potions.");
-                }
-            }
-        } else if (choice9410 === "peasant child") {
-            if (s.flags[3] == 0) {
-                this.say("My parents said I shouldn't talk to strangers...");
-            } else if (s.hilev > 20) {
-                this.say("Hehe!  You're funny, mister.  What's wrong with your eyes?");
-            } else {
-                this.say("If the governor is sick, why doesn't someone ask my grandma");
-                this.say("what to do?  She's a great herbalist.  She lives on the north");
-                this.say("side of Ebon street, just past the well.");
-            }
-        } else if (choice9410 === "errand girl") {
-            if (s.b_t[8] == 1) {
-                if (s.b_a[8] == "wander") {
-                    this.say("Hey, I've been looking for you.  I ate that mushroom, and I had this");
-                    this.say("crazy dream...  You were in it.  You were fighting demons and things, and");
-                    this.say("you had this glowing sword.  Actually no, it wasn't a sword, it was a");
-                    this.say("pitchfork or something.  Anyway this Voice kept talking, but I couldn't");
-                    this.say('tell what it was saying.  Then it said really clearly, "go north, go');
-                    this.say('north, go north," three times, like that.  Then I pretty much woke up.');
-                    this.say();
-                    this.say("Sorry if I just wasted your time, but I heard people have visions sometimes,");
-                    this.say("so I thought maybe it meant something.  Maybe not though, I don't know.  Anyway,");
-                    this.say("thanks for the 'shroom, but I think that's the last one I'm going to eat for a");
-                    this.say("while.");
-                    s.b_t[8] = 2;
-                } else {
-                    this.say("Thanks for the mushroom, mister.  Haven't got around to eating it");
-                    this.say("yet, I'll let you know when I do...");
-                }
-            } else if (s.b_t[8] == 2) {
-                if (this.InvOBJ("razortine") > 0) {
-                    this.say("Whoa!  That's the pitchfork from my dream, isn't it?  How did you");
-                    this.say("find it?  So that was real?  But that means...");
-                    this.say("...I think I'm going to sit down for a while.");
-                    s.b_t[8] = 3;
-                    s.b_a[8] = "sitting";
-                } else if (s.flags[3] == -1 && s.govdead == 0 && s.flags[17] == 0) {
-                    this.say("Hey... good luck saving the governor.  And take it easy on those");
-                    this.say("'shrooms, ok?");
-                } else {
-                    this.say("Live long and prosper, friend.");
-                }
-            } else if (s.b_t[8] == 3) {
-                if (s.b_a[8] == "sitting") {
-                    this.say("Don't worry about me, I'm just sitting out this headache.");
-                    this.say("I mean... that was REAL?");
-                } else {
-                    this.say("I'm glad you found the pitchfork... razortine, huh?  Hope it");
-                    this.say("helps you out.  No more mushrooms for me though, all right?");
-                    s.b_t[8] = 4;
-                }
-            } else if (s.b_t[8] == 4) {
-                this.say("How's everything?  Yeah, peachy.  See you around, right?");
-            } else if (s.hilev > 20) {
-                this.say("I've got to get me some of whatever you're on.");
-                if (this.InvOBJ("mushroom") == 0) {
-                    this.say(concat(s.name, " - sorry, I'm all out..."));
-                } else {
-                    this.say("Give errand girl a mushroom? (y/n)");
-                    v_yn_str = await this.GetYN();
-                    if (v_yn_str == "n") {
-                        this.say("Oh... well, that's all right then...");
-                    } else {
-                        this.DelOBJ("mushroom");
-                        this.say("Oh ho, thank you, sir!  Rest assured I'll put this to good use.");
-                        s.b_t[8] = 1;
-                        s.b_a[8] = "wander/wait";
-                    }
-                }
-            } else if (s.flags[3]) {
-                this.say("These are heady times, mister... I wouldn't want to be in your shoes.");
-            } else {
-                this.say("Morning.  Nice day out.  Have a good one.");
-            }
-        } else if (choice9410 === "peasant worker") {
-            if (s.flags[3]) {
-                this.say("");
-            } else {
-            }
-        } else if (choice9410 === "street sweeper" || choice9410 === "sweeper") {
-            if (s.flags[3] == 0) {
-                this.say("Hello, nice day out.");
-            } else {
-                this.say("The governor is sick... it's terrible, isn't it?");
-            }
-        } else if (choice9410 === "old man") {
-            this.say("You have no idea, youngun.  No idea whatsoever.");
-        } else if (choice9410 === "seamstress") {
-            this.say("Good afternoon, sir!");
-        } else if (choice9410 === "bookkeeper") {
-            this.say("You want to buy something?  Read the sign.");
-        } else if (choice9410 === "blacksmith") {
-            this.say("Good day, mate.");
-            this.say("Take a look at the sign, you'll see what I have to offer.");
-        } else if (choice9410 === "grocer") {
-            this.say("I sell food.");
-        } else if (choice9410 === "cashier") {
-            this.say("cashier -- Don't ask me, I just work here.");
-        } else if (choice9410 === "mr. higgins" || choice9410 === "higgins") {
-            this.say("Thank god i'm back in the pawnshop now, where I belong!");
-            this.say("If you have any extra weapons or anything, I'll be glad to take them off");
-            this.say("your hands.");
-        } else if (choice9410 === "potions dealer") {
-            if (s.flags[20] == 0) {
-                this.say("I am a dealer of potions and magic.  I work out here in the ruins to");
-                this.say("avoid the taxes of the city, which are very high.  Because I don't have");
-                this.say("this expense, I can give you better prices on many things than the city");
-                this.say("dwellers will.");
-                this.say('If you want to see my list of items for sale, type "list".');
-                await this.Pause(6);
-                this.say("Right now I am a bit short on ingredients for my potions.  Would you");
-                this.say("like a job gathering wild mushrooms for me in the forest?  If so I");
-                this.say("would pay you 25 gold per mushroom.  Believe me, you won't find a better");
-                this.say("price.  I'll also buy sritzer hairs for 15 gold apiece.");
-                s.flags[20] = -1;
-            } else {
-                this.say("Have you got any mushrooms for me?  Remember, I pay 25 gold apiece.");
-                this.say('To sell them to me just type "sell mushroom".  To sell spritzer');
-                this.say('hairs, type "sell spritzer hair".  I\'ll pay 15 gold for those. Any');
-                this.say("other items of a magical nature that you've got, I may or may not");
-                this.say("be interested in.  We'll have to go on a case-by-case basis.  If");
-                this.say('you want to see my list of items for sale, type "list".');
-            }
-        } else if (choice9410 === "farmer man" || choice9410 === "farmer") {
-            if (s.flags[10]) {
-                this.say("Salutations, my boy!  You know you're as welcome here as if you were my own");
-                this.say("son.  If you've come back for some more of that fine barely mead, speak to my");
-                this.say("wife.  I'm sure she'll be more than happy to oblige.");
-            } else if (s.flags[11]) {
-                this.say("Come closer, boy... do my eyes decieve me?  Ain't you the one who exterminated");
-                this.say("all them barely moas for us, then made off with our last reserves of cash?");
-                this.say("Well, you have my undying gratitude and all for what you done with them barley");
-                this.say("moas, but that money... well, I don't mind telling you I think my wife was a");
-                this.say("fool to offer it to you, and you was a real bastard to accept.  That was our");
-                this.say("life savings, son!");
-            } else if (s.b_n[115] == "x" && s.b_n[116] == "x" && s.b_n[117] == "x" && s.b_n[118] == "x") {
-                this.say("Praise Heaven for you, son!  Them dang Barley Moas were eating us alive!  Ain't");
-                this.say("there anything we can do to repay you?");
-            } else {
-                this.say("Howdy, son.  You'll have to forgive me if I ain't too friendly to a guest, but");
-                this.say("I'm a bit distraught. You can speak to my wife if you want to hear about it,");
-                this.say("she's the real talker in this household.");
-            }
-        } else if (choice9410 === "farm wife" || choice9410 === "wife") {
-            if (s.flags[10]) {
-                this.say("Why look!  It's our absolutely favorite customer.  Would you like some more");
-                this.say("barely mead?  We've got heaps of it in the cellar.  (Y/N)");
-                v_yn_str = await this.GetYN();
-                if (v_yn_str == "y") {
-                    this.say("Here you are, dear.  And if you ever need more, don't hesitate to call!");
-                    this.ink(2);
-                    this.say("--recieved barley mead");
-                    await this.CreateOBJ(-1, "barley mead");
-                } else {
-                    this.say("No?  Well, anytime, then.  I must be off now, I've got some brewing to do.");
-                }
-            } else if (s.flags[11]) {
-                this.say(
-                    concat(
-                        concat("My, my, look who it is!  It's that bold young ", s.class),
-                        " who saved our crops.",
-                    ),
-                );
-                this.say("Have you spent that 200 gp you took from us yet, dear?  I hope you do well with");
-                this.say("it - it was our life savings, after all.");
-            } else if (s.b_n[115] == "x" && s.b_n[116] == "x" && s.b_n[117] == "x" && s.b_n[118] == "x") {
-                this.say("You saved us!  Thanks to you our crops should be enough to last us until the");
-                this.say("next harvest.  Here, take this money - surely it is the least we can do for you?");
-                this.say("-- farm wife offers you 200gp.  Accept? (y/n)");
-                v_yn_str = await this.GetYN();
-                if (v_yn_str == "y") {
-                    this.say("Here, take it - it's the last of our money, but you have saved our crops.");
-                    this.ink(2);
-                    this.say("--recieved 200 gp");
-                    s.gp = s.gp + 200;
-                    if (s.ass == 1) {
-                        this.ink(5);
-                        this.say("Assistant -- Accepting that money may have been a slight breach of courtesy -");
-                        this.say("          -- but hey, it's 200 bucks!");
-                    }
-                    s.flags[11] = -1;
-                } else {
-                    this.say("No?  Well, take something at least.  How about this nice flask of barley mead?");
-                    this.say("And come back anytime if you want some more.");
-                    this.ink(2);
-                    this.say("--recieved barley mead");
-                    await this.CreateOBJ(-1, "barley mead");
-                    s.flags[10] = -1;
-                }
-            } else {
-                this.say("-sniff- oh, pardon me, it's just the woes of an old farmstead that i'm crying");
-                this.say("over.  I don't suppose you want to hear about it, do you?");
-                this.say("Hear about the old farm wife's troubles? (y/n)");
-                v_yn_str = await this.GetYN();
-                if (v_yn_str == "y") {
-                    this.say();
-                    this.say("Oh, it's these -sniff- dang barley moas that are the trouble.  I'd never heard");
-                    this.say("a word about them before last Thursday, but from the way they have devestated");
-                    this.say("our crops I know they must be among the most vile, avaracious pests in God's ");
-                    this.say("creation.  Just since Thursday, a third of our crops have been lost.  In another");
-                    this.say("few days, we won't have enough grain to last through the winter.  Oh, can't you");
-                    this.say("help us?  I would pay dearly if you could.");
-                } else {
-                    this.say("No... didn't think so...");
-                }
-            }
-        } else if (choice9410 === "wise man") {
-            this.say("Ahh.. greetings to you, traveler.  It is lonely here, out at the far reaches of");
-            this.say("the road.  I have not seen another person in ages.  But, although I have been");
-            this.say("solitary for nearly as long as I remember, I still recall how to speak and I");
-            this.say("have a story to tell you, if you will listen.");
-            this.say("Would you like me to tell you of my travels?  (Y/N)");
-            if ((await this.GetYN()) == "y") {
-                this.say();
-                this.say("It all began long ago, eons it seems, when I was only a young lad. I remember...");
-                this.say("I was nothing but the son a poor farmer, seemingly doomed to a life of hard work");
-                this.say("and toil in the fields, but my heart was filled with adventurousness, and I");
-                this.say("contrived to escape from my home and set off down the Eastern Highway.  For");
-                this.say("several days I snuck food from the dinner table and packed it away in a rucksack");
-                this.say("which I hid under my bed.  When at last I departed my ration still amounted to");
-                this.say("little more than three full meals, but my overboiling optimism would scarcely");
-                this.say("allow me to pack more.  Always, in my youth, I was a staunch optimist.  Every time");
-                this.say("I pitted my wits against those of the cup-shuffled at the marketplace, I was sure");
-                this.say("that this was the time I'd finally beat him - although experience had proven me");
-                this.say("wrong on this point again and again.  Likewise, the day I set off in search of");
-                this.say("paradise, I believed absolutely that I would reach my goal within three days, all");
-                this.say("despite the factual knowledge that at least a dozen men from our town had already");
-                this.say("perished in pursuit of the same goal.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("It was no less than paradise I sought. From my readings in the towns library");
-                this.say("I had learned much, and I believed that I knew the exact location of the land");
-                this.say("that I looked for.  The chronicles of Heron told me all that I needed to know:");
-                this.say("Paradise lay to the east, down the highway past the forest of mushrooms, the");
-                this.say("mountains, the tangled swamp, and finally past the tiny village of Benconovic,");
-                this.say("just west of the crossroad of skulls.  From Heron I also learned of the monster");
-                this.say("that had been set in place at the gates near the beginning of time, to guard");
-                this.say("paradise from those who would enjoy its benefits undeservedly.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("Before I left I spent most of a day locked away in the cellar, carefully brewing");
-                this.say("the potion that I knew from my studies I would need to overpass the magical");
-                this.say("barrier between our world and that of Benconovic. I had gathered the ingredients");
-                this.say("weeks in advance, often in the middle of the night.  As I stirred the liquid in");
-                this.say("the old cauldron I was using, it began to froth and sparkle.  Finally it settled");
-                this.say("down to a vibrant, poisonous-looking blue translucency, and I knew it was ready.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("One of the few things I carried in my sack of provisions was an old sword of my");
-                this.say("father's, a family heirloom which had hung over the mantle in our home since");
-                this.say("long before I was born.  With this I planned to slay the monster and gain access");
-                this.say("to paradise.  It is all I can do now to recall the brashness - the absolute,");
-                this.say("utter foolishness which possessed my mind in those days.  I was so young!  I");
-                this.say("knew nothing at all, yet, of the world or my place in it.  I could not guess");
-                this.say("what would befall me at the end of this road.  But listen, and I will tell you,");
-                this.say("so that perhaps you can avoid my fate.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("I waited until midnight, then snuck off into the road without alerting my");
-                this.say("family.  Before one o'clock had passed, I stood hesitating at the precarious");
-                this.say("dead end of the Eastern Highway.  I knew that if I drank the potion and it did");
-                this.say("not work as I hoped, I would end up stumbling into the endless meadow ahead of");
-                this.say("me, where the grass grew twenty feet high and thick as a broom-tuft, and from");
-                this.say("which I might never escape.  It was with some trepidation that I drank the");
-                this.say("draught I had prepared.  But almost the moment the thin blue liquid touched my");
-                this.say("lips, all caution vanished as ludicrous color exploded around me.  North became");
-                this.say("south, up became down, and I was upended from all sides with the most profound");
-                this.say("and bludgeoning visions.  No longer sure of where I was or which direction I");
-                this.say("meant to go, I stumbled forward, by some miracle managing to choose the right");
-                this.say("course and head east.  Soon afterward I fell over an obstacle in the road, and");
-                this.say("lay there unmoving for some part of an hour until the visions began to subside.");
-                this.say("It was still dark then, and the blue liquid had sapped much of my strength, so");
-                this.say("I lay back again and slept until morning.  When I finally awoke, I was in ");
-                this.say("Benconovic.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("Benconovic, to me, was almost like paradise itself, so wondrous and foreign it");
-                this.say("all seemed.  But delightful as the little village was, I still chastened to come");
-                this.say("to the end of my journey.  So of course I was dismayed and terrified (as indeed");
-                this.say("you must also have been) to find the fearsome decapod in his burning crater bar-");
-                this.say("ring the way onward.  Now some of my bravado left me; however sure I still was");
-                this.say("that I could defeat the monster of paradise, I did not dare face this ten-legged");
-                this.say("fiend alone.  Since there was no one in the town brave or foolish or strong en-");
-                this.say("ough to help me, I knew that I must find another way past.  Here luck seemed to");
-                this.say("be with me.  When I inquired around the town, I learned in secret from one of");
-                this.say("the villagers that there was a hidden cave extending under the decapod's crater");
-                this.say("and on to the road on the other side.  I could be guided through this, she said-");
-                this.say("for a price.  Gladly it was that I parted with the last of the coins I had");
-                this.say("brought with me, and with a light heart that I braved the gloomy caves of Ben-");
-                this.say("conovic.  You must understand - I was on my way to paradise!  What could");
-                this.say("possibly depress me?");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("At last I was at the far end of the highway, the roaring drone of the decapod");
-                this.say("far behind me.  I came now to the crossroad of skulls, the very same place where");
-                this.say("I sit now.  In those days the pile of skulls here was fresh and tall, and some");
-                this.say("of them were still rotting.  The stench was horrific.  But it did very little to");
-                this.say("dampen my high spirits.  Consulting the notes I had brought with me for");
-                this.say("guidance I saw that from here I must continue east.  I set forth boldly on the");
-                this.say("path towards paradise.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("The path began as a simple dirt road, and then, as I moved farther along it,");
-                this.say("changed to cobblestones.  A most heavenly and delightful music filled the air, ");
-                this.say("dancing at the edge of hearing like something vaporous and intoxicating.  At");
-                this.say("first, it gave rise to my spirits, but slowly, as I listened further, I began");
-                this.say("to detect a subtle discord to the cosmic strains, something deadly and under-");
-                this.say("mining, a subtlest hint of death.  For the first time I felt afraid.  I almost");
-                this.say("backed away, fled down the eastern highway again and through the caves, back to");
-                this.say("where I had come from. At that point I could almost have given in to the impos-");
-                this.say("sibility of my quest and returned home.  But I had been acting and feeling bold");
-                this.say("for so long that it had grown into a habit, and I had come an awfully long way");
-                this.say("in order to get where I was.  So squaring my shoulders and drawing my sword, I");
-                this.say("opened the gate and stepped heroically forward into the most amazing place I");
-                this.say("had ever laid eyes on.  I was in paradise, I tasted the very breath of the");
-                this.say("gods - but oh, the monster they had set to guard it!");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("The monster was horrific.  I cannot describe her.  All that I can say is that if");
-                this.say("I every believed that I would slay that awful creature, every such hope vanished");
-                this.say("in the very instant I first beheld her awesome visage.  Her soft and horrible");
-                this.say("humming; the glancing slice of her terrible scythe... I was incredibly lucky to");
-                this.say("escape with my life.  All the gods must know that I should certainly have died");
-                this.say("in that moment... but for some reason, I was spared.  Barely alive, I was cast");
-                this.say("from the gates onto the cobblestone path outside.  ");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("My strength was broken, and I knew that I would never fully heal.  Worse yet, I");
-                this.say("was now unquestionably barred from paradise forever.  Still, I hoped at least");
-                this.say("that I might return to old home and to my family now to live out my life as a");
-                this.say("farmer.  I was somewhat weaker of body than I had been, but surely all the wiser");
-                this.say("for my experience in the great lands east of Adilon.  I must still have some");
-                this.say("contribution to make somewhere, if not as a hand on the farm, then perhaps in");
-                this.say("one of the intellectual establishments.  The knowledge I had gained in travel-");
-                this.say("ing was considerable.  But it was not to be.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("When I returned down the road to where the cave had been, I found my way home");
-                this.say("barred by an insurmountable wall of sheer, solid rock.  The entrance of the");
-                this.say("cave I sought was no where to be found.  In vain, I searched for weeks, but in");
-                this.say("the end I had no choice but to give up.  The path from the village, I reasoned,");
-                this.say("must have been blocked by a landslide, or else only openable by magic from the");
-                this.say("opposite side.  In despair I returned to this crossroads, planning to end my");
-                this.say("life with a swift thrust of my father's old sword.  My skull would join the");
-                this.say("others in the pile, and would rot as surely as they had.  A future traveler");
-                this.say("down this same road might someday see my desiccated skeleton with this sword");
-                this.say("poking sharply through the ribs and perhaps surmise the utter destitution that");
-                this.say("must have caused my suicide, while I was nearly on the doorstep of paradise");
-                this.say("itself.  Perhaps he would even turn back before it was too late and be saved");
-                this.say("from his own folly.  It was with this hope that I drew the sword to my heart");
-                this.say("and prepared to die.  But from this, too, I was deterred.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("As I raised the sword to my breast, a vision overtook me.  I saw myself");
-                this.say("standing tall, hand raised in victory, gloriously alive.  I could not make");
-                this.say("head nor tail of it, but the vision persisted, and when at last it subsided");
-                this.say("I found that the sword lay at my feet, unused.  Each time since then that");
-                this.say("I have tried to end my miserable existence, the same thing has happened.");
-                this.say("Just as I was once spared from the monster at the gate of paradise, so I");
-                this.say("have repeatedly been spared, unwillingly, from myself.  So I have grown");
-                this.say("old here, never eating, never sleeping, sustained by the distant echoes of");
-                this.say("the music that I fancy I can still hear, blowing from the east.  From so");
-                this.say("far away it is impossible to detect the terrible undertones that once so");
-                this.say("frightened me, and the music, sweeter now than when I first heard it, has");
-                this.say("kept me alive.  For fifty years I have sat here, kept company by nothing");
-                this.say("and no one, never dreaming, never hoping for anything.  Only that distant");
-                this.say("music has brough me any joy in all these years.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("My only possible purpose now, I have reasoned, is to stay here, watching,");
-                this.say("guarding, preventing other young fools such as I once was from throwing away");
-                this.say("their own lives to a vain, impossible hope.  The monster will not spare");
-                this.say("another soul, I know that. Lately I have felt the feeble thread of my life");
-                this.say("beginning to slip away, and I know that I will not be here to warn for much");
-                this.say("longer.  So I have made this sign, and posted it for all to see and read");
-                this.say("after I am gone.  Read it and take heed!  As you value your life, stay");
-                this.say("away from the east!");
-            }
-        } else if (choice9410 === "villager man") {
-            if (s.desc[s.b[v_a]] == "Cougar Forest") {
-                this.say("Praise Jupiter!  I am sooo lost...");
-            } else if (s.b_n[113] != "x") {
-                this.say("Foolish traveler!  You will never find paradise.  You");
-                this.say("should have stayed home and looked after your knitting!");
-            } else if (s.b_n[114] != "x") {
-                this.say("You may have beaten the decapod, traveler, but the monster");
-                this.say("of paradise is unconquerable!  Go home!");
-            } else {
-                this.say("You amaze us, traveler!  You are welcome to our village!");
-            }
-        } else if (choice9410 === "villager woman") {
-            if (s.b_n[113] != "x") {
-                this.say("Can I offer you hospitality?  The customs of our tribe");
-                this.say("tell us that a man's last meal should be a good one.");
-            } else if (s.b_n[114] != "x") {
-                this.say("Was the monster of paradise too much for you?  Do not worry -");
-                this.say("there are plenty of clubmen for you back home, I'm sure.");
-            } else {
-                this.say("The lemon of paradise!  It should be wonderful in a salad,");
-                this.say("don't you think?");
-            }
-        } else if (choice9410 === "plains warrior" || choice9410 === "warrior") {
-            if (s.b_n[113] != "x") {
-                this.say("The way to the east looks very dangerous.");
-                this.say("I do not dare go onward myself.  If you");
-                this.say("continue, you are braver than I.");
-            } else if (s.b_n[114] != "x") {
-                this.say("You impress me, traveler!  Only conquer the monster");
-                this.say("of paradise and I shall bow down and worship you.");
-            } else {
-                this.say("Hail to you, great hero!");
-            }
-        } else if (choice9410 === "plains chief" || choice9410 === "chief") {
-            if (s.flags[15] == 0) {
-                this.say("You are just in time, traveler!  My cousins and I have");
-                this.say("been boring ourselves stiff.  In another minute we would");
-                this.say("have gone mad and eaten each other!");
-                this.say("<There is more to this, press a key...>");
-                await this.GetKey();
-                this.say();
-                this.say("I know a way that you can help us.");
-                this.say("In this village we have a little game.  It is called");
-                this.say('"pin the traveler\'s head to the ground with a tent peg".');
-                this.say("It's very fun.  Do you want to play?  (y/n)");
-                v_yn_str = await this.GetYN();
-                this.say();
-                if (v_yn_str == "y") {
-                    this.say("Excellent!", 1);
-                } else {
-                    this.say("Too bad!", 1);
-                }
-                this.say("  Here is how the game works...");
-                this.say("First, you put on this blindfold.  Then, we take your");
-                this.say("weapons, armor, and pets, and put them in a bag for");
-                this.say("safe keeping.  Then I get blindfolded, and we fight.");
-                this.say("If you win, you get to keep the blindfold.  If I win,");
-                this.say("then we see how this game gets its name!  Still want");
-                this.say("to play?  (y/n)");
-                v_yn_str = await this.GetYN();
-                this.say("Great!  Let's begin.");
-                v_stwn_str = s.wn;
-                s.wn = "fist";
-                v_stw2n_str = s.w2n;
-                s.w2n = "fist";
-                v_star_str = s.acn;
-                s.acn = "";
-                this.Weapon(-1);
-                this.Weapon(0);
-                this.Armor();
-                s.blind = -1;
-                s.flags[14] = -1;
-                await this.Fight(67);
-                s.b_n[67] = "plains chief";
-                s.b[67] = 138;
-                s.b_a[67] = "";
-                await this.CreateOBJ(-1, "blindfold");
-                s.acn = v_star_str;
-                s.wn = v_stwn_str;
-                s.w2n = v_stw2n_str;
-                this.Weapon(-1);
-                this.Weapon(0);
-                this.Armor();
-                this.ink(0);
-                this.say(" -- Chief -- That was quite a fight, traveler!  You may keep");
-                this.say("          -- the blindfold!");
-                s.blind = 0;
-                s.flags[15] = -1;
-                if (s.ass == 1) {
-                    this.ink(5);
-                    this.say("Assistant -- If you ever want to be blind again, for whatever reason,");
-                    this.say("          -- type 'wear blindfold'.");
-                }
-            } else {
-                this.say("All right, I admit it!  You are a");
-                this.say("very good fighter, traveler!");
-            }
-        } else if (choice9410 === "forest custodian" || choice9410 === "custodian") {
-            this.say("Welcome to my home, traveler!");
-            this.say("Be warned, the cougars in this forest are very dangerous.  You would do");
-            this.say("well to go armed.");
-        } else if (choice9410 === "fugitive thief" || choice9410 === "thief") {
-            this.say("Please, don't turn me in!  I only did it to pay for my grandmother's surgery!");
-        } else if (choice9410 === "archibald") {
-            if (s.flags[3] == 0) {
-                this.say("Well hello there young person!  If you're interested in training please");
-                this.say("read my sign, which I had carved by a woodcarver.  It will tell you about");
-                this.say('the "other" classes I teach.  Otherwise feel free to have a cookie.');
-            } else {
-                this.say("I'm so distraught to hear about the governor.  He's usually such a healthy");
-                this.say("man.  It's too bad that old herbalist woman isn't around anymore.  She'd");
-                this.say("probably able to help.  You know actually she might still be around someplace.");
-                this.say("Was it Ebon street she used to live on?  I'm not sure.  I went to her a couple");
-                this.say("of times for lung remedies years ago before I quit smoking.  They worked very");
-                this.say("well. You know, I think she had a grandchild a while back too.  Yes, the more I");
-                this.say("think of it the more I realize she's probably still alive.  You should find her.");
-                this.say("Her grandchild probably knows where she lives.  Anywho...  about this thing...");
-            }
-        } else if (choice9410 === "tiptree") {
-            if (s.flags[18] == 0 && this.InvOBJ("ring of power") == 0) {
-                this.say("I'm very busy... read the sign and get back to me, please.");
-            } else if (s.flags[18] == 0 && this.InvOBJ("ring of power") == 1) {
-                this.say("My God! Is that what I think it is? Could I see that ring");
-                this.say("you're wearing, please?");
-                this.say("Show Tiptree your ring? (y/n)");
-                v_yn_str = await this.GetYN();
-                this.say();
-                if (v_yn_str == "y") {
-                    this.say("It is!  It's the ring of power! I haven't seen this in years...");
-                    this.say("It was made by my old teacher, Maynard Rose, one of the greatest");
-                    this.say("sorcerors of our time.  He lost it while on a fishing trip.  Soon");
-                    this.say("afterwards he left town to become a hermit.  I have no idea where");
-                    this.say("he is now or if he's even still alive.  That ring, though... I");
-                    this.say("never thought I'd see it again.  It increases the power of any spell ");
-                    this.say("you cast by half.  And all you have to do is wear it, like you're ");
-                    this.say("doing now.  Make good use of it, it's quite a treasure.");
-                    this.say();
-                    this.say("One more thing... if you ever come across a man named Maynard Rose in");
-                    this.say("in your travels, let me know, would you?  I'd really like to see my ");
-                    this.say("old teacher again.");
-                    s.flags[18] = -1;
-                } else {
-                    this.say("Well, all right... Most unusual though...");
-                }
-            } else {
-                this.say(
-                    concat(concat("Good afternoon, ", s.name), ".  I trust you're putting that ring to good use?"),
-                );
-            }
-        } else if (choice9410 === "rex" || choice9410 === "rex the fighter") {
-            this.say("I can kill a man with one blow... I can break boards with my eyeballs.");
-            this.say("Don't mess with me.");
-        } else if (choice9410 === "peasant elder") {
-            if (s.flags[3] == 0) {
-                this.say("You don't need my help yet.  But, being very old, I can see");
-                this.say("into the future a little ways and I believe you will be back");
-                this.say("to see me soon.  Call on me again if you hear any news about");
-                this.say("the governor.");
-            } else if (s.flags[6] == 0) {
-                this.ink(2);
-                this.say("Old peasant woman looks up from her knitting...");
-                await this.Pause(2);
-                this.ink(0);
-                this.say("Oh, hello, young one.");
-                this.say("I am old and have lived a long time.  Once, in my youth, I");
-                this.say("might have gone out myself to try to do battle with Ruehont.");
-                this.say("Now I am very old and can scarcely hobble over to my bed at");
-                this.say("night, let alone swing a sword.  But there may still be a way");
-                this.say("that I can help the younger generation.  Listen carefully...");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("When I was a girl I studied with my grandmother, the old");
-                this.say("herbalist.  She tought me many things: how to set a broken");
-                this.say("bone, how to heal a knife wound, how to bait a trap for");
-                this.say("cougars, and many more.  But, she also handed down to me");
-                this.say("a recipe that had been in our family since ancient times.");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("It is the recipe for the draught of paradise, reputed to cure");
-                this.say("all the ailments of man with a single swallow.  I bequeathed");
-                this.say("it to my own daughter years ago, but alas, she shows little");
-                this.say("interest in herbalism or the clerical arts, and I fear the");
-                this.say("family secret will die with me.  It might still be some use");
-                this.say("to someone, however.  Here, I have kept a copy of the recipe");
-                this.say("through all these years.  Take it.");
-                this.ink(2);
-                this.say("--recieved recipe");
-                this.say();
-                await this.CreateOBJ(-1, "recipe");
-                this.ink(0);
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("The ingredients are by no means easy to find, and as far as");
-                this.say("I know no one in all the generations of my family has ever");
-                this.say("managed to gather enough of them to actually make the potion.");
-                this.say("However, you look very strong... perhaps you can succeed");
-                this.say("where I and my ancestors have failed.  At any rate it may be");
-                this.say("the only hope for our dear governor, and probably for Adilon");
-                this.say("as well.  I must be getting back to bed now.  Good luck with");
-                this.say("the potion, God knows you are going to need it.  Oh dear, I");
-                this.say("think my kettle's boiling over...");
-                s.flags[6] = -1;
-                if (s.ass == 1) {
-                    this.ink(5);
-                    this.say("Assistant -- You should read the recipe the old woman gave you.");
-                    this.say("Assistant -- Type 'read recipe'.");
-                }
-            } else if (s.flags[17] == 0) {
-                this.say("What are you doing here?  Go to work on that potion!");
-                this.say("Hurry - the governor's condition is worsening.");
-            } else if (s.govdead) {
-                this.say("Alas, you were too late.  The governor's illness has overtaken him.");
-                this.say("Woe be upon us all!");
-            } else {
-                this.say("Good work, young one.  I knew you would come through for us!");
-                this.say("Thanks to you the town is safe once again.  I can die happy now");
-                this.say("knowing that my grandmother's recipe was finally put to good use.");
-            }
-        } else if (
-            choice9410 === "old sage" ||
-            choice9410 === "sage" ||
-            choice9410 === "maynard rose" ||
-            choice9410 === "maynard"
-        ) {
-            if (s.b_n[145] == "old sage") {
-                s.b_n[145] = "Maynard Rose";
-                this.say("Well, HELLO, young one.  You must have journeyed a long way to find");
-                this.say("me here.  It's been quite a while since I've seen anyone here.  Quite");
-                this.say("a LONG while.");
-                this.say();
-                this.say("I suppose you're wondering who I am?");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("My name is Maynard Rose, and I was once considered one of the world's");
-                this.say("greatest sorcerers.  I daresay you might have heard of me?  ", 1);
-                if (s.flags[18] == -1) {
-                    this.say("You have!");
-                    this.say("Well, I'm glad to hear I'm still well known.  Fame is a fickle friend -");
-                    this.say("that's one of the reasons I moved away - but one does begin to miss");
-                    this.say("it after a while.");
-                } else {
-                    this.say("No?  Well,");
-                    this.say("no matter.  Once that would have been unthinkable, but one's renown");
-                    this.say("does begin to wane after a twenty years absence.  I imagine most of");
-                    this.say("my old colleagues probably think I'm dead.");
-                }
-                this.say("Anyhow:");
-                this.say("More, press a key...");
-                await this.GetKey();
-                this.say();
-                this.say("You must have had some reason to seek me out, way out here in the wilderness.");
-                this.say("I suppose you want to learn from me.  Is that it?  (y/n)");
-                v_yn_str = await this.GetYN();
-                this.say();
-                if (v_yn_str == "y") {
-                    s.flags[22] = -1;
-                    this.say("Well, why didn't you say so?  Teaching's one thing I still do, on occasion.");
-                    this.say("I only take the very best pupils, however... and to make sure the deadweight");
-                    this.say("is weeded out, I usually set a task of some kind.  Complete it, and I'll teach");
-                    this.say("you what I know.  Fail, and you'll most likely be dead.  In your case... let's");
-                    this.say("see...");
-                    this.say("More, press a key...");
-                    await this.GetKey();
-                    this.say();
-                    this.say("Ah, yes, I have just the thing.  I should warn you, though, it's going to");
-                    this.say("be rather difficult.  It involves surviving for forty days in a remote desert");
-                    this.say("with no food.  There's ways it can be done, but none of them are easy, and");
-                    this.say("you're going to have to be clever to find them.  If you come back dead I won't");
-                    this.say("be at all surprised.  On the other hand, if you do manage to survive, I'll");
-                    this.say("take you on as my student.  I can promise you I know some serious tricks,");
-                    this.say("stuff on one in Adilon will be able to teach you.  Whatever it is you're");
-                    this.say("looking to achieve, my instruction will help you do it.  You can become");
-                    this.say("great - anyone can.  All you need is the right teacher.");
-                    this.say("Well, what do you say?  Think you're up to it? (y/n)");
-                    v_yn_str = await this.GetYN();
-                    if (v_yn_str == "y") {
-                        await this.DesertMission("");
-                        return;
-                    } else {
-                        this.say();
-                        this.say("Damn.  I was looking forward to having a new student.  But, if you don't");
-                        this.say("think you can handle it... it's up to you, of course.  If you change");
-                        this.say("your mind come and speak with me again.  My offer still stands.");
-                        return;
-                    }
-                } else {
-                    this.say("Well, what did you bother me for, then?  I was all ready for a nice relaxing");
-                    this.say("walk in the swamp, and now I've postponed, all because of you.  I suppose you");
-                    this.say("want my autograph or some rot like that?  Well, bugger off!");
-                    return;
-                }
-            } else if (s.flags[22] == 0) {
-                this.say("What's up, there, young one?  Changed your mind about learning from me?");
-                this.say("Change your mind? (y/n)");
-                v_yn_str = await this.GetYN();
-                this.say();
-                if (v_yn_str == "y") {
-                    s.flags[22] = -1;
-                    this.say("Excellent!  I'm not sure if I told you before, but there's a test");
-                    this.say("required before you can sign on as my student.  In your case... it's");
-                    this.say("going to involve forty days in a desert with no food.  Survive, and I");
-                    this.say("guarantee I'll teach you things no one in Adilon has even heard of.");
-                    this.say("It's a difficult task, I'll grant that, but in my estimation the");
-                    this.say("rewards will be well worth it.  What do you say?");
-                    this.say("Accept?  (y/n)");
-                    v_yn_str = await this.GetYN();
-                    if (v_yn_str == "y") {
-                        await this.DesertMission("");
-                        return;
-                    } else {
-                        this.say();
-                        this.say("Scared off again, are we?  Well, if you should happen to change your mind a");
-                        this.say("second time, I'm right here.  My offer still stands.");
-                    }
-                } else {
-                    this.say("Well, bugger off then!");
-                }
-            } else if (s.flags[23] == 0) {
-                this.say("Have you changed your mind?  Going to take on the desert");
-                this.say("after all?  (y/n)");
-                v_yn_str = await this.GetYN();
-                if (v_yn_str == "y") {
-                    await this.DesertMission("");
-                    return;
-                } else {
-                    this.say("Get out of here, then.  I dislike dilly-dallyers.");
-                    return;
-                }
-            } else {
-                this.say("Good day to you too, young sir, and good luck on your adventures.");
-            }
-        } else if (choice9410 === "peasant worker") {
-            this.say("<grumble>");
-        } else if (choice9410 === "jonas" || choice9410 === "mariel") {
-            this.say("Hey, buddy.  Nice swamp, eh?");
-        } else {
-            if (s.v == "talking") {
-                this.say("They're not here.");
-            } else {
-                this.say("They don't want to talk.");
-            }
+        s.v = "talking";
+        if (!speaker.hasDialog) {
+            this.say("They don't want to talk.");
+            return;
         }
+        this.syncPlayer();
+        await speaker.talk(this.player);
+        this.scriptedCharacter(speaker.slot); // Dialogue may reveal a new identity.
+        this.syncPlayer();
     }
 
     // A3.BAS line 10560

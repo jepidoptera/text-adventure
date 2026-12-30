@@ -131,7 +131,7 @@ picker.onchange = async () => {
     try {
         const data = JSON.parse(await file.text());
         const s = data.state;
-        if (data.version !== 1 || !Number.isFinite(data.savedAt) || !s.desc[s.r] ||
+        if (![1, 2].includes(data.version) || !Number.isFinite(data.savedAt) || !s.desc[s.r] ||
             typeof s.name !== 'string' || !s.name.trim() || !Array.isArray(s.obj)) throw Error();
         if (await lookup(s.name) && !confirm('Replace the existing save for ' + s.name + '?')) return;
         await save(s.name, data);
