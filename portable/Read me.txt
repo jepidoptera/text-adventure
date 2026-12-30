@@ -1,0 +1,18 @@
+ADVENTURE 3 DELUX
+
+Windows (64-bit)   Open Play Windows.exe.
+NixOS (x86-64)     Run Play Linux. If the drive blocks launching, open
+                   a terminal in this folder and run  sh linux.sh
+
+Keep the launcher open while playing. The game opens in your browser
+and works offline. If necessary, open the link printed by the launcher.
+
+Press a key, select Start New and use the arrows and Enter.
+Try look, help, map and stats.
+
+Type save and wait for confirmation before quitting. Each character has
+one file in Saves. Using the same name replaces that character's save.
+Select Load and enter your character name to continue on either computer.
+
+Click Quit game after saving. Wait for the launcher to close, then safely
+eject the drive. Back up Saves separately before updating the game.

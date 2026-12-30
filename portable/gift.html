@@ -1,0 +1,89 @@
+<div id="a2-gift">
+  <canvas width="208" height="156" aria-label="A red pixel-art present tied with a gold bow"></canvas>
+  <button type="button" disabled>Open</button>
+  <p role="status">Open to install this game for your account.</p>
+  <style>
+  #a2-gift p{position:absolute;bottom:2%;font:clamp(12px,2vh,17px) system-ui;color:#fff3ca;text-align:center}
+  #a2-gift [hidden]{display:none}
+  #a2-gift{position:fixed;inset:0;background:#10112a;z-index:2000;display:grid;place-items:center}
+  #a2-gift canvas{display:block;width:min(100vw,133.333vh);image-rendering:pixelated}
+  #a2-gift button{position:absolute;left:50%;transform:translateX(-50%);bottom:8%;background:#ffd265;color:#331938;border:0;font:bold clamp(15px,3vw,21px) monospace;padding:.38em 1.75em;box-shadow:inset 0 3px #fff3ac,0 4px #b86238,0 7px #08081a;cursor:pointer;letter-spacing:1px}
+  #a2-gift button:hover{background:#ffe897}
+  #a2-gift button:focus-visible{outline:2px solid white;outline-offset:6px}
+  #a2-gift button:active{bottom:7%}
+  </style>
+  <script>
+  (()=>{
+    const root=document.getElementById('a2-gift'),canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d'),button=root.querySelector('button');
+    const ink='#08081c',plum='#671c42',wine='#a32647',red='#e74049',pink='#ff7960',gold='#ffbd43',light='#fff3aa',amber='#d27332';
+    function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
+    function ribbon(y,h){
+      rect(-6,y,12,h,wine);rect(-5,y,10,h,amber);rect(-5,y,8,h,gold);rect(-4,y,2,h,light);
+    }
+    function lid(x,y){
+      ctx.save();ctx.translate(x,y);
+      for(const side of [-1,1]){
+        ctx.save();ctx.scale(side,1);
+        rect(2,-8,5,9,amber);rect(5,-11,6,4,gold);rect(9,-13,8,4,light);
+        rect(15,-11,4,9,gold);rect(17,-9,3,6,amber);rect(7,-5,10,5,amber);
+        rect(6,-4,10,2,gold);rect(8,-9,3,2,gold);rect(12,-10,4,2,gold);
+        ctx.restore();
+      }
+      rect(-5,-7,10,7,amber);rect(-4,-8,8,6,gold);rect(-3,-8,5,2,light);
+      rect(-27,0,54,12,ink);rect(-26,1,52,10,wine);rect(-26,1,48,8,red);rect(-26,1,48,2,pink);
+      rect(-25,3,2,5,pink);ribbon(1,10);rect(-5,1,9,2,light);
+      ctx.restore();
+    }
+    const clamp=x=>Math.max(0,Math.min(1,x));
+    function draw(t){
+      rect(0,0,208,156,'#10112a');
+      const lift=clamp(t/.58);
+      const fade=clamp((t-.64)/.82);
+      root.style.opacity=1-fade*fade*(3-2*fade);
+      if(lift===1)return;
+      if(lift<.25){
+        const w=Math.round(30*(1-lift*4));
+        rect(104-w,94,w*2,4,ink);rect(107-w,92,Math.max(0,w*2-6),8,ink);
+      }
+      ctx.save();
+      ctx.translate(104,95+Math.round(98*lift*(.25+.75*lift)));
+      rect(-24,-34,48,35,ink);rect(-23,-33,46,33,wine);rect(-23,-32,42,30,red);
+      rect(-22,-30,2,25,pink);rect(19,-32,4,30,wine);ribbon(-30,30);
+      rect(-23,-34,46,6,plum);rect(-22,-33,44,3,lift>.06?gold:wine);
+      rect(-19,-33,38,2,lift>.06?light:wine);rect(-22,-28,44,2,wine);
+      ctx.restore();
+      lid(104,55-Math.round(68*lift));
+    }
+    draw(0);
+    const note=root.querySelector('p');
+    window.addEventListener('DOMContentLoaded',()=>{
+      button.disabled=false;
+      button.focus();
+      button.onclick=async()=>{
+        button.disabled=true;
+        try {
+          await request('install');
+        } catch {
+          note.textContent='Install failed. Check available space and home folder permissions, then retry.';
+          button.disabled=false;
+          return;
+        }
+        document.title='Adventure 2 Deluxe';
+        button.hidden=note.hidden=true;
+        const start=performance.now();
+        function step(now){
+          const t=(now-start)/1000;
+          draw(t);
+          if(t<1.46) requestAnimationFrame(step);
+          else {
+            root.remove();
+            initializeInputHandler();
+          }
+        }
+        if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)step(start+1800);
+        else requestAnimationFrame(step);
+      };
+    });
+  })();
+  </script>
+</div>

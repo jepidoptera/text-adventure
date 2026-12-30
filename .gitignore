@@ -1,4 +1,8 @@
 node_modules/
+/dist/Adventure 3/
+/dist/Adventure 3 - USB backup.zip
+/dist/Christmas Present.tar.gz
+/dist/Christmas Present - Mac.zip
 .env
 /saves/*.json
 /saves/*.tmp

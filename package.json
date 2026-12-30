@@ -5,6 +5,9 @@
     "main": "server.ts",
     "type": "module",
     "scripts": {
+        "build:gift": "node portable/build.mjs --gift",
+        "build:gift:mac": "node portable/build.mjs --gift --mac",
+        "build:portable": "node portable/build.mjs --native",
         "test": "jest",
         "test:watch": "jest --watch",
         "test:coverage": "jest --coverage",
