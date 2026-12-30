@@ -2212,8 +2212,13 @@ class Player extends A2dCharacter {
             return;
         }
         this.color(black)
-        await this.game.save();
-        this.print('Game saved.')
+        try {
+            await this.game.save();
+            this.print('Game saved.')
+        } catch (error) {
+            console.error('Save failed', error);
+            this.print('Unable to save. Keep playing and try again before quitting.');
+        }
     }
 }
 

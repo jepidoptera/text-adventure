@@ -799,7 +799,7 @@ abstract class GameState {
             gameStateObj.locations[key] = location.save();
         });
 
-        this._save(this.saveName, gameStateObj);
+        await this._save(this.saveName, gameStateObj);
     }
 }
 
